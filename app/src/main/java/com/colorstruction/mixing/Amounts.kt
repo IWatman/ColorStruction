@@ -38,10 +38,10 @@ object Amounts {
     /**
      * Splits [total] millilitres between the paints in proportion to [weights].
      *
-     * Every non-zero weight gets at least one [step] while the step budget allows it, and the
-     * result sums to exactly [total] whenever [total] is a multiple of [step]: the steps are
-     * handed out with the largest remainder method. Weights that are not positive get 0; an
-     * all-zero or empty weight list splits the total evenly.
+     * Every non-zero weight gets at least one [step] while the step budget allows it. Whole steps
+     * are handed out by largest remainder; any leftover volume smaller than one step goes to the
+     * most underfilled component so the amounts still sum to [total]. Invalid or zero weights
+     * get 0, and an all-zero list splits the total evenly.
      *
      * @param weights component weights; only ratios matter.
      * @param total total volume in millilitres.
@@ -51,12 +51,8 @@ object Amounts {
     fun amounts(weights: List<Double>, total: Double, step: Double): List<Double> {
         if (weights.isEmpty()) return emptyList()
         val safeStep = if (step.isFinite() && step > 0.0) step else 1.0
-        val units = if (total.isFinite() && total > 0.0) {
-            round(total / safeStep).toInt()
-        } else {
-            0
-        }
-        if (units <= 0) return List(weights.size) { 0.0 }
+        if (!total.isFinite() || total <= 0.0) return List(weights.size) { 0.0 }
+        val units = floor(total / safeStep + EPSILON).toInt()
 
         val sanitized = weights.map { if (it.isFinite() && it > 0.0) it else 0.0 }
         val weightSum = sanitized.sum()
@@ -74,13 +70,13 @@ object Amounts {
         var rest = units - result.sum()
 
         // Leftover steps go to the largest fractional remainders, ties broken by index.
-        val byRemainder = (0 until weights.size).sortedWith(
+        val byRemainder = weights.indices.filter { positive[it] }.sortedWith(
             compareByDescending<Int> { index -> ideal[index] - floor(ideal[index] + EPSILON) }
                 .thenBy { it },
         )
         var cursor = 0
         while (rest > 0 && byRemainder.isNotEmpty()) {
-            result[byRemainder[cursor % weights.size]]++
+            result[byRemainder[cursor % byRemainder.size]]++
             cursor++
             rest--
         }
@@ -100,7 +96,13 @@ object Amounts {
             }
             if (!shrunk) break
         }
-        return result.map { it * safeStep }
+        val amounts = result.map { it * safeStep }.toMutableList()
+        val remainder = total - amounts.sum()
+        if (remainder > EPSILON) {
+            val recipient = byRemainder.maxBy { effective[it] / shareTotal * total - amounts[it] }
+            amounts[recipient] += remainder
+        }
+        return amounts
     }
 
     /** Formats an amount without a trailing `.0`: `12.5`, `3`, `0.5`. */

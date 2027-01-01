@@ -118,6 +118,54 @@ class MixCorrectionTest {
     }
 
     @Test
+    fun pairRoundingDoesNotExceedTheBatchEvenWhenBothDosesRoundUp() {
+        val first = 0.927
+        val second = 0.073
+        assertTrue(MixCorrection.roundAmount(first) + MixCorrection.roundAmount(second) > 1.0)
+
+        val rounded = MixCorrection.roundPairAmounts(first, second)
+        assertEquals(listOf(0.9, 0.07), rounded)
+        assertTrue(rounded.sum() <= MixCorrection.MAX_AMOUNT)
+    }
+
+    @Test
+    fun pairSearchNeverEvaluatesAnAmountOutsideTheBudget() {
+        val (first, second) = minimize2d { a, b ->
+            assertTrue(a >= MixCorrection.MIN_AMOUNT)
+            assertTrue(b >= MixCorrection.MIN_AMOUNT)
+            assertTrue(a + b <= MixCorrection.MAX_AMOUNT)
+            (a - 0.6) * (a - 0.6) + (b - 0.6) * (b - 0.6)
+        }
+        assertEquals(MixCorrection.MAX_AMOUNT, first + second, 1e-9)
+        assertEquals(0.5, first, 1e-3)
+        assertEquals(0.5, second, 1e-3)
+    }
+
+    @Test
+    fun largePaletteBoundsPairWorkAndCancellationKeepsEvaluatedSuggestions() {
+        val paints = palette + List(495) { index ->
+            val value = (index + 1) / 500.0
+            SolverPaint(index + 10L, "Gray $index", Rgb(value, value, value))
+        }
+        var candidates = 0
+        val full = MixCorrection.correct(
+            current, target, paints, PaletteType.OPAQUE,
+            isCancelled = { candidates++; false },
+        )
+        assertTrue("checked $candidates candidates", candidates in 502..777)
+        assertTrue(full.corrections.isNotEmpty())
+
+        var cancelled = 0
+        val partial = MixCorrection.correct(
+            current, target, paints, PaletteType.OPAQUE,
+            isCancelled = { ++cancelled > 3 },
+        )
+        assertEquals(4, cancelled)
+        assertEquals(full.deltaEBefore, partial.deltaEBefore, 0.0)
+        assertEquals(1L, partial.corrections.first().additions.single().paint?.id)
+    }
+
+    @Test
     fun twentyPaintsAreFast() {
         val paints = (0 until 20).map { index ->
             val angle = index * 2.0 * PI / 20.0

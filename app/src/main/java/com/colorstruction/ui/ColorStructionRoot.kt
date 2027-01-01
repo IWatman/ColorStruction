@@ -1,6 +1,7 @@
 package com.colorstruction.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
@@ -17,12 +18,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -34,8 +42,10 @@ import androidx.navigation.navArgument
 import com.colorstruction.ColorStructionApp
 import com.colorstruction.R
 import com.colorstruction.color.Rgb
+import com.colorstruction.color.SchemeDraft
 import com.colorstruction.ui.eyedropper.EyedropperScreen
 import com.colorstruction.ui.favorites.FavoritesScreen
+import com.colorstruction.ui.favorites.SchemeFavoritesViewModel
 import com.colorstruction.ui.mix.CORRECTION_COLOR_KEY
 import com.colorstruction.ui.mix.MixScreen
 import com.colorstruction.ui.mix.PICKED_COLOR_KEY
@@ -43,6 +53,7 @@ import com.colorstruction.ui.paints.CALIBRATION_COLOR_KEY
 import com.colorstruction.ui.paints.PaintEditorScreen
 import com.colorstruction.ui.paints.PaintsScreen
 import com.colorstruction.ui.picker.ColorPickerScreen
+import com.colorstruction.ui.scheme.SchemeScreen
 import com.colorstruction.ui.settings.SettingsScreen
 import com.colorstruction.update.UpdateState
 
@@ -63,6 +74,8 @@ private const val RESULT_KEY_ARG = "resultKey"
 private const val PICKER_PATTERN =
     "$PICKER_ROUTE?$PICKER_COLOR_ARG={$PICKER_COLOR_ARG}&$RESULT_KEY_ARG={$RESULT_KEY_ARG}"
 private const val DEFAULT_TARGET_ARGB: Int = 0xFF3D933E.toInt()
+private const val SCHEME_PATTERN = "scheme/{$PICKER_COLOR_ARG}"
+private const val SAVED_SCHEME_KEY = "saved_scheme"
 
 private const val PAINT_EDITOR_ROUTE = "paintEditor"
 private const val PALETTE_ID_ARG = "paletteId"
@@ -85,15 +98,23 @@ private fun eyedropperRoute(uri: Uri, resultKey: String = PICKED_COLOR_KEY): Str
     "$EYEDROPPER_ROUTE?$EYEDROPPER_URI_ARG=${Uri.encode(uri.toString())}" +
         "&$RESULT_KEY_ARG=$resultKey"
 
-/** Root navigation graph: three bottom tabs plus the color picker, eyedropper and paint editor. */
+/** Bottom tabs with full-screen editors that return a result to the previous destination. */
 @Composable
 fun ColorStructionRoot() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val appContext = LocalContext.current.applicationContext as ColorStructionApp
+    val configuration = LocalConfiguration.current
+    val compactLabels = configuration.screenWidthDp / configuration.fontScale < 360f
     val updateState by appContext.container.updateManager.state.collectAsStateWithLifecycle()
+    var lastScheme by rememberSaveable { mutableStateOf<SchemeDraft?>(null) }
+    val schemeFavorites: SchemeFavoritesViewModel = viewModel(factory = SchemeFavoritesViewModel.Factory)
+    LaunchedEffect(schemeFavorites) {
+        schemeFavorites.messages.collect { Toast.makeText(appContext, it, Toast.LENGTH_SHORT).show() }
+    }
     val showBottomBar = currentDestination?.route != PICKER_PATTERN &&
+        currentDestination?.route != SCHEME_PATTERN &&
         currentDestination?.route != PAINT_EDITOR_PATTERN &&
         currentDestination?.route != EYEDROPPER_PATTERN
 
@@ -109,44 +130,56 @@ fun ColorStructionRoot() {
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
-                TopLevelDestination.entries.forEach { destination ->
-                    val selected = currentDestination
-                        ?.hierarchy
-                        ?.any { it.route == destination.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                    TopLevelDestination.entries.forEach { destination ->
+                        val selected = currentDestination
+                            ?.hierarchy
+                            ?.any { it.route == destination.route } == true
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            if (destination == TopLevelDestination.Settings) {
-                                BadgedBox(
-                                    badge = {
-                                        if (updateState is UpdateState.Available) Badge()
-                                    },
-                                ) {
+                            },
+                            icon = {
+                                if (destination == TopLevelDestination.Settings) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (updateState is UpdateState.Available) Badge()
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = destination.icon,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                } else {
                                     Icon(
                                         imageVector = destination.icon,
                                         contentDescription = null,
                                     )
                                 }
-                            } else {
-                                Icon(
-                                    imageVector = destination.icon,
-                                    contentDescription = null,
+                            },
+                            label = {
+                                val label = when {
+                                    compactLabels && destination == TopLevelDestination.Mix -> R.string.nav_mix_short
+                                    compactLabels && destination == TopLevelDestination.Paints -> R.string.nav_paints_short
+                                    else -> destination.labelRes
+                                }
+                                Text(
+                                    text = stringResource(label),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    letterSpacing = 0.sp,
                                 )
-                            }
-                        },
-                        label = { Text(stringResource(destination.labelRes)) },
-                    )
+                            },
+                        )
+                    }
                 }
-            }
             }
         },
     ) { innerPadding ->
@@ -157,6 +190,9 @@ fun ColorStructionRoot() {
         ) {
             composable(TopLevelDestination.Mix.route) { entry ->
                 MixScreen(
+                    onOpenScheme = { rgb ->
+                        navController.navigate("scheme/${rgb.toArgbInt()}") { launchSingleTop = true }
+                    },
                     onPickColor = { rgb ->
                         navController.navigate("$PICKER_ROUTE?$PICKER_COLOR_ARG=${rgb.toArgbInt()}")
                     },
@@ -168,6 +204,32 @@ fun ColorStructionRoot() {
                         navController.navigate(eyedropperRoute(uri, CORRECTION_COLOR_KEY))
                     },
                     savedStateHandle = entry.savedStateHandle,
+                )
+            }
+            composable(
+                route = SCHEME_PATTERN,
+                arguments = listOf(navArgument(PICKER_COLOR_ARG) { type = NavType.IntType }),
+            ) { entry ->
+                val initial = remember(entry) {
+                    val target = requireNotNull(entry.arguments).getInt(PICKER_COLOR_ARG)
+                    // Reopen the same palette to mix its other shades until the target changes.
+                    entry.savedStateHandle.get<SchemeDraft>(SAVED_SCHEME_KEY)
+                        ?: lastScheme?.takeIf { it.selectedColor().toArgbInt() == target }
+                        ?: SchemeDraft.from(Rgb.fromArgbInt(target))
+                }
+                SchemeScreen(
+                    initial = initial,
+                    favorites = schemeFavorites,
+                    onApply = { scheme ->
+                        if (navController.currentBackStackEntry == entry) {
+                            lastScheme = scheme
+                            // The editor can also be opened from Favorites.
+                            navController.getBackStackEntry(TopLevelDestination.Mix.route)
+                                .savedStateHandle[PICKED_COLOR_KEY] = scheme.selectedColor().toArgbInt()
+                            navController.popBackStack(TopLevelDestination.Mix.route, inclusive = false)
+                        }
+                    },
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(TopLevelDestination.Paints.route) {
@@ -188,6 +250,13 @@ fun ColorStructionRoot() {
             }
             composable(TopLevelDestination.Favorites.route) {
                 FavoritesScreen(
+                    schemeFavorites = schemeFavorites,
+                    onOpenScheme = { scheme ->
+                        navController.navigate("scheme/${scheme.selectedColor().toArgbInt()}") {
+                            launchSingleTop = true
+                        }
+                        navController.currentBackStackEntry?.savedStateHandle?.set(SAVED_SCHEME_KEY, scheme)
+                    },
                     onOpen = { argb ->
                         navController.getBackStackEntry(TopLevelDestination.Mix.route)
                             .savedStateHandle[PICKED_COLOR_KEY] = argb

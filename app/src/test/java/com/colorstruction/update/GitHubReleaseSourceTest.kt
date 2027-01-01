@@ -1,14 +1,17 @@
 package com.colorstruction.update
 
+import android.app.Application
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Tests for [parseRelease]: a pure function over a `releases/latest` payload. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class GitHubReleaseSourceTest {
 
     private val sample = """
@@ -88,6 +91,15 @@ class GitHubReleaseSourceTest {
         assertThrows(UpdateError.Parse::class.java) { parseRelease("{ not json") }
         assertThrows(UpdateError.Parse::class.java) {
             parseRelease("""{"tag_name": "", "assets": []}""")
+        }
+    }
+
+    @Test
+    fun `rejects unsupported release tags before offering an apk`() {
+        listOf("v1.0.100", "v1.100.0", "v1.0.0-rc1", "v210000.0.1", "1.0.0").forEach { tag ->
+            assertThrows(UpdateError.Parse::class.java) {
+                parseRelease(sample.replace("v0.2.0", tag))
+            }
         }
     }
 }

@@ -7,8 +7,6 @@ import kotlin.math.roundToInt
 /** Radii of the square sample areas offered in the UI: 1 px, 3×3 and 5×5. */
 val SAMPLE_RADII: List<Int> = listOf(0, 1, 2)
 
-private const val OPAQUE_BLACK: Int = -0x1000000
-
 /** Darkest linear channel value still accepted as a white reference. */
 private const val MIN_WHITE_CHANNEL: Double = 0.05
 
@@ -20,9 +18,9 @@ private val LINEAR_CHANNEL: DoubleArray =
  * Averages the pixels of the square of half-size [radius] centered on ([cx], [cy]).
  *
  * The square is clamped to the image bounds, so sampling near an edge uses the pixels that
- * exist. Averaging happens in linear light (sRGB is decoded first and re-encoded at the end),
- * which is what a pigment mix of the sampled colors would look like. Returns an opaque ARGB
- * value.
+ * exist. Unpremultiplied RGB channels are averaged in linear light, weighted by pixel
+ * coverage (alpha), with no contribution from the preview background. Returns opaque ARGB
+ * because the picker stores RGB, or `null` when the whole area is fully transparent.
  *
  * @param pixels ARGB pixels in row-major order, at least `width * height` long
  * @param gains optional white balance gains from [whiteBalanceGains], applied in linear light
@@ -35,7 +33,7 @@ fun averageColor(
     cy: Int,
     radius: Int,
     gains: DoubleArray? = null,
-): Int {
+): Int? {
     require(width > 0 && height > 0) { "Image must not be empty" }
     require(pixels.size >= width * height) { "Pixel buffer is smaller than the image" }
 
@@ -48,24 +46,25 @@ fun averageColor(
     var sumR = 0.0
     var sumG = 0.0
     var sumB = 0.0
-    var count = 0
+    var totalWeight = 0.0
     for (y in top..bottom) {
         val row = y * width
         for (x in left..right) {
             val argb = pixels[row + x]
-            sumR += LINEAR_CHANNEL[(argb shr 16) and 0xFF]
-            sumG += LINEAR_CHANNEL[(argb shr 8) and 0xFF]
-            sumB += LINEAR_CHANNEL[argb and 0xFF]
-            count++
+            val weight = (argb ushr 24) / 255.0
+            if (weight == 0.0) continue
+            sumR += weight * LINEAR_CHANNEL[(argb shr 16) and 0xFF]
+            sumG += weight * LINEAR_CHANNEL[(argb shr 8) and 0xFF]
+            sumB += weight * LINEAR_CHANNEL[argb and 0xFF]
+            totalWeight += weight
         }
     }
-    if (count == 0) return OPAQUE_BLACK
+    if (totalWeight == 0.0) return null
 
-    val n = count.toDouble()
     return if (gains == null) {
-        pack(sumR / n, sumG / n, sumB / n)
+        pack(sumR / totalWeight, sumG / totalWeight, sumB / totalWeight)
     } else {
-        pack(sumR / n * gains[0], sumG / n * gains[1], sumB / n * gains[2])
+        pack(sumR / totalWeight * gains[0], sumG / totalWeight * gains[1], sumB / totalWeight * gains[2])
     }
 }
 

@@ -78,6 +78,16 @@ class CalibrationTest {
     }
 
     @Test
+    fun identicalPaintAndPartnerDoNotInventANewStrength() {
+        val result = Calibration.fit(input(WHITE, currentStrength = 1.7).copy(partner = BLUE))
+
+        assertEquals(1.7, result.strength, 0.0)
+        assertEquals(result.deltaEBefore, result.deltaEAfter, 0.0)
+        assertEquals(result.predictedBefore, result.predictedAfter)
+        assertEquals(false, result.atLimit)
+    }
+
+    @Test
     fun unreachableSwatchStopsAtLimitWithoutThrowing() {
         val result = Calibration.fit(input(Rgb(1.0, 0.0, 0.0), currentStrength = 1.0))
 

@@ -5,6 +5,7 @@ import com.colorstruction.color.Lab
 import com.colorstruction.color.Rgb
 import com.colorstruction.color.SpectralColor
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 /**
  * One paint to add; [paint] is null only for water. [amount] = parts per 1 part of the existing
@@ -53,10 +54,10 @@ private class CorrectionMix(
 object MixCorrection {
 
     /** Largest amount, in parts per 1 part of the batch, that a suggestion may contain. */
-    const val MAX_AMOUNT = 1.0
+    const val MAX_AMOUNT = SEARCH_MAX
 
     /** Smallest amount a suggestion may contain. */
-    const val MIN_AMOUNT = 0.005
+    const val MIN_AMOUNT = SEARCH_MIN
 
     /** A suggestion is only worth showing when it improves ΔE by at least this much. */
     const val MIN_IMPROVEMENT = 1.0
@@ -72,6 +73,13 @@ object MixCorrection {
     private const val FINE_STEP = 0.005
     private const val MEDIUM_STEP = 0.01
     private const val COARSE_STEP = 0.05
+    private const val TICKS_PER_BATCH = 200
+    private const val EXHAUSTIVE_PALETTE_LIMIT = 32
+    private const val PAIR_SHORTLIST = 24
+    private const val PREFERRED_PAIRS = 16
+
+    /** Allowed doses in half-percent ticks, so checking the batch limit is exact. */
+    private val doseTicks = listOf(1, 2, 3) + (4..18 step 2) + (20..TICKS_PER_BATCH step 10)
 
     /**
      * Suggests up to [resultCount] corrections for the batch [current] towards [target].
@@ -79,6 +87,8 @@ object MixCorrection {
      * @param paints the paints the painter has on the palette.
      * @param paletteType decides whether water may be used as a lightener.
      * @param maxAdditions how many additions per suggestion, coerced to 1..2.
+     * @param isCancelled polled between candidate evaluations; returns the suggestions found
+     *   so far when it returns `true`.
      * @return the current color difference and the suggestions, best first.
      */
     fun correct(
@@ -88,30 +98,60 @@ object MixCorrection {
         paletteType: PaletteType,
         maxAdditions: Int = 2,
         resultCount: Int = 3,
+        isCancelled: () -> Boolean = { false },
     ): CorrectionOutcome {
         val targetLab = target.toLab()
         val deltaEBefore = DeltaE.ciede2000(current.toLab(), targetLab)
+        if (deltaEBefore < MIN_IMPROVEMENT || resultCount <= 0 || isCancelled()) {
+            return CorrectionOutcome(deltaEBefore, emptyList())
+        }
         val candidates = candidatesOf(paints, paletteType)
-        if (candidates.isEmpty() || resultCount <= 0) return CorrectionOutcome(deltaEBefore, emptyList())
 
         val batch = SpectralColor.of(current)
-        val mixes = ArrayList<CorrectionMix>()
-        for (candidate in candidates) mixes += bestSingle(batch, candidate, targetLab)
-        if (maxAdditions.coerceIn(1, 2) >= 2) {
-            for (i in candidates.indices) {
-                for (j in i + 1 until candidates.size) {
-                    mixes += bestPair(batch, candidates[i], candidates[j], targetLab)
-                }
+        val singles = ArrayList<CorrectionMix>(candidates.size)
+        val kept = ArrayList<CorrectionMix>()
+        fun outcome(): CorrectionOutcome = CorrectionOutcome(
+            deltaEBefore,
+            keepUndominated(kept.sortedBy { it.score }).take(resultCount).map(::toCorrection),
+        )
+        fun consider(mix: CorrectionMix) {
+            val rounded = roundAmounts(batch, mix, targetLab)
+            if (rounded.deltaE <= deltaEBefore - MIN_IMPROVEMENT &&
+                (rounded.candidates.size == 1 || keepsBoth(batch, rounded, targetLab))
+            ) {
+                kept += rounded
             }
         }
 
-        val kept = mixes
-            .map { roundAmounts(batch, it, targetLab) }
-            .filter { it.candidates.size == 1 || keepsBoth(batch, it, targetLab) }
-            .filter { it.deltaE <= deltaEBefore - MIN_IMPROVEMENT }
-            .sortedBy { it.score }
-
-        return CorrectionOutcome(deltaEBefore, keepUndominated(kept).take(resultCount).map(::toCorrection))
+        for (candidate in candidates) {
+            if (isCancelled()) return outcome()
+            val single = bestSingle(batch, candidate, targetLab)
+            singles += single
+            consider(single)
+        }
+        if (maxAdditions >= 2) {
+            // Keep exhaustive pairs on ordinary palettes. A large palette still checks every
+            // single; pair work is bounded by a shortlist of useful and color-diverse additions.
+            val pairIndices = if (paints.size <= EXHAUSTIVE_PALETTE_LIMIT) {
+                candidates.indices.toList()
+            } else {
+                diversePaintIndices(
+                    ranked = candidates.indices.sortedWith(
+                        compareBy<Int> { !candidates[it].isWater }.thenBy { singles[it].deltaE },
+                    ),
+                    colors = candidates.map { (it.paint?.color ?: PaletteSpectra.WATER_COLOR).toLab() },
+                    preferredCount = PREFERRED_PAIRS,
+                    limit = PAIR_SHORTLIST,
+                ).sorted()
+            }
+            for (i in pairIndices.indices) {
+                for (j in i + 1 until pairIndices.size) {
+                    if (isCancelled()) return outcome()
+                    consider(bestPair(batch, candidates[pairIndices[i]], candidates[pairIndices[j]], targetLab))
+                }
+            }
+        }
+        return outcome()
     }
 
     /**
@@ -194,15 +234,43 @@ object MixCorrection {
         targetLab: Lab,
     ): CorrectionMix = mixOf(kernelFor(batch, candidates), candidates, amounts, targetLab)
 
-    /** Rounds the amounts of [mix] (shrinking a too-big pair) and re-evaluates it. */
+    /** Rounds the amounts of [mix] to legal doses and re-evaluates it. */
     private fun roundAmounts(batch: SpectralColor, mix: CorrectionMix, targetLab: Lab): CorrectionMix {
-        var amounts = mix.amounts.map(::roundAmount)
-        val total = amounts.sum()
-        if (amounts.size > 1 && total > MAX_AMOUNT) {
-            val scale = MAX_AMOUNT / total
-            amounts = amounts.map { roundAmount(it * scale) }
+        val amounts = if (mix.amounts.size == 1) {
+            listOf(roundAmount(mix.amounts.single()))
+        } else {
+            roundPairAmounts(mix.amounts[0], mix.amounts[1])
         }
         return evaluate(batch, mix.candidates, amounts, targetLab)
+    }
+
+    /** If independent rounding exceeds the batch budget, choose the closest legal dose pair. */
+    internal fun roundPairAmounts(first: Double, second: Double): List<Double> {
+        val firstTicks = (roundAmount(first) * TICKS_PER_BATCH).roundToInt()
+        val secondTicks = (roundAmount(second) * TICKS_PER_BATCH).roundToInt()
+        if (firstTicks + secondTicks <= TICKS_PER_BATCH) {
+            return listOf(firstTicks.toDouble() / TICKS_PER_BATCH, secondTicks.toDouble() / TICKS_PER_BATCH)
+        }
+
+        var bestDistance = Double.POSITIVE_INFINITY
+        var bestFirst = MIN_AMOUNT
+        var bestSecond = MIN_AMOUNT
+        for (a in doseTicks) {
+            for (b in doseTicks) {
+                if (a + b > TICKS_PER_BATCH) break
+                val firstAmount = a.toDouble() / TICKS_PER_BATCH
+                val secondAmount = b.toDouble() / TICKS_PER_BATCH
+                val da = firstAmount - first
+                val db = secondAmount - second
+                val distance = da * da + db * db
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    bestFirst = firstAmount
+                    bestSecond = secondAmount
+                }
+            }
+        }
+        return listOf(bestFirst, bestSecond)
     }
 
     /** False when dropping one addition of the pair costs less than [PAIR_MARGIN] ΔE. */

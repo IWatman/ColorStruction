@@ -14,6 +14,8 @@ import com.colorstruction.mixing.Recipe
  * @property deltaE CIEDE2000 difference between the recipe result and [target].
  * @property createdAt save timestamp in epoch milliseconds; newer favorites come first.
  * @property note optional free-form user note.
+ * @property result predicted color, absent for older favorites.
+ * @property totalAmountMl dose total when saved in volume mode; otherwise absent.
  */
 data class FavoriteRecipe(
     val id: Long = 0L,
@@ -23,6 +25,8 @@ data class FavoriteRecipe(
     val createdAt: Long,
     val note: String? = null,
     val components: List<FavoriteComponent> = emptyList(),
+    val result: Rgb? = null,
+    val totalAmountMl: Int? = null,
 )
 
 /**
@@ -56,6 +60,8 @@ fun FavoriteWithComponents.toDomain(): FavoriteRecipe = FavoriteRecipe(
     deltaE = favorite.deltaE,
     createdAt = favorite.createdAt,
     note = favorite.note,
+    result = favorite.resultArgb?.let(Rgb::fromArgbInt),
+    totalAmountMl = favorite.totalAmountMl,
     components = components
         .sortedBy(FavoriteComponentEntity::position)
         .map(FavoriteComponentEntity::toDomain),
@@ -77,6 +83,8 @@ fun FavoriteRecipe.toEntity(): FavoriteRecipeEntity = FavoriteRecipeEntity(
     deltaE = deltaE,
     createdAt = createdAt,
     note = note,
+    resultArgb = result?.toArgbInt(),
+    totalAmountMl = totalAmountMl,
 )
 
 /** Converts this component to a stored row of the favorite [favoriteId] at [position]. */
@@ -94,8 +102,8 @@ fun FavoriteComponent.toEntity(favoriteId: Long, position: Int): FavoriteCompone
  * Turns a solved [Recipe] into a savable snapshot for [target] from the palette [paletteName].
  *
  * Every component keeps its paint's name and color, so the favorite survives later edits; the
- * virtual water component is stored with an empty name and `isWater = true`. The result is not
- * persisted yet, hence [FavoriteRecipe.id] is `0`.
+ * virtual water component is stored with an empty name and `isWater = true`. The snapshot has
+ * not been inserted yet, hence [FavoriteRecipe.id] is `0`.
  */
 fun Recipe.toFavorite(
     target: Rgb,
@@ -106,6 +114,7 @@ fun Recipe.toFavorite(
     paletteName = paletteName,
     deltaE = deltaE,
     createdAt = clock(),
+    result = Rgb.fromArgbInt(result.toArgbInt()),
     components = components.map { component ->
         val paint = component.paint
         FavoriteComponent(

@@ -22,6 +22,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
+      - name: Validate release tag version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Use the same versionCode validation as the APK build, before restoring signing secrets.
+          ./gradlew :app:help -PappVersion="$VERSION" --console=plain
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -41,8 +48,7 @@ jobs:
 
       - name: Test and build signed APK
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          ./gradlew testDebugUnitTest assembleRelease -PappVersion="$VERSION" --console=plain
+          ./gradlew testDebugUnitTest assembleRelease -PappVersion="$APP_VERSION" --console=plain
           cp app/build/outputs/apk/release/app-release.apk "ColorStruction-$GITHUB_REF_NAME.apk"
 
       - name: Verify signature

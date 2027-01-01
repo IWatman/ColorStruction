@@ -94,7 +94,7 @@ class PaintEditorViewModel(
     val paintId: Long = savedStateHandle[PAINT_ID_ARG] ?: -1L
 
     private val _uiState = MutableStateFlow(
-        PaintEditorUiState(isNew = paintId < 0, loading = paintId >= 0),
+        restoreDraft() ?: PaintEditorUiState(isNew = paintId < 0, loading = paintId >= 0),
     )
 
     /** Current editor state. */
@@ -105,7 +105,14 @@ class PaintEditorViewModel(
     /** Emits `true` once the paint has been stored; the screen then closes itself. */
     val saved: StateFlow<Boolean> = _saved.asStateFlow()
 
-    private val _calibration = MutableStateFlow(CalibrationUiState())
+    private val _calibration = MutableStateFlow(
+        CalibrationUiState(
+            paintParts = savedStateHandle[KEY_PAINT_PARTS] ?: 1,
+            partnerParts = savedStateHandle[KEY_PARTNER_PARTS] ?: 4,
+            measured = savedStateHandle.get<Int>(KEY_MEASURED)?.let(Rgb::fromArgbInt),
+            open = savedStateHandle[KEY_CALIBRATION_OPEN] ?: false,
+        ),
+    )
 
     /** Current calibration sheet state. */
     val calibration: StateFlow<CalibrationUiState> = _calibration.asStateFlow()
@@ -113,8 +120,28 @@ class PaintEditorViewModel(
     private var fitJob: Job? = null
 
     init {
-        if (paintId >= 0) load()
+        if (_uiState.value.loading) load()
         loadPartners()
+    }
+
+    private fun restoreDraft(): PaintEditorUiState? {
+        val name = savedStateHandle.get<String>(KEY_DRAFT_NAME) ?: return null
+        return PaintEditorUiState(
+            isNew = paintId < 0,
+            name = name,
+            color = savedStateHandle.get<Int>(KEY_DRAFT_COLOR)?.let(Rgb::fromArgbInt) ?: DEFAULT_PAINT_COLOR,
+            tintingStrength = savedStateHandle[KEY_DRAFT_STRENGTH] ?: 1.0,
+            note = savedStateHandle[KEY_DRAFT_NOTE] ?: "",
+        )
+    }
+
+    private fun updateDraft(draft: PaintEditorUiState) {
+        _uiState.value = draft
+        if (draft.loading) return
+        savedStateHandle[KEY_DRAFT_NAME] = draft.name
+        savedStateHandle[KEY_DRAFT_COLOR] = draft.color.toArgbInt()
+        savedStateHandle[KEY_DRAFT_STRENGTH] = draft.tintingStrength
+        savedStateHandle[KEY_DRAFT_NOTE] = draft.note
     }
 
     /** Loads the other paints of the palette and preselects the lightest one. */
@@ -122,8 +149,9 @@ class PaintEditorViewModel(
         if (paletteId < 0) return
         viewModelScope.launch {
             val partners = paintRepository.getPaints(paletteId).filter { it.id != paintId }
-            val lightest = partners.maxByOrNull { it.color.toLab().l }
-            _calibration.value = _calibration.value.copy(partners = partners, partner = lightest)
+            val selectedId = savedStateHandle.get<Long>(KEY_PARTNER_ID)
+            val partner = partners.firstOrNull { it.id == selectedId } ?: partners.maxByOrNull { it.color.toLab().l }
+            _calibration.value = _calibration.value.copy(partners = partners, partner = partner)
             recompute()
         }
     }
@@ -149,12 +177,12 @@ class PaintEditorViewModel(
 
     /** Updates the paint name. */
     fun onNameChange(name: String) {
-        _uiState.value = _uiState.value.copy(name = name)
+        updateDraft(_uiState.value.copy(name = name))
     }
 
     /** Updates the paint color. */
     fun onColorChange(color: Rgb) {
-        _uiState.value = _uiState.value.copy(color = color)
+        updateDraft(_uiState.value.copy(color = color))
         recompute()
     }
 
@@ -164,66 +192,68 @@ class PaintEditorViewModel(
             MIN_TINTING_STRENGTH.toDouble(),
             MAX_TINTING_STRENGTH.toDouble(),
         )
-        _uiState.value = _uiState.value.copy(tintingStrength = clamped)
+        updateDraft(_uiState.value.copy(tintingStrength = clamped))
         recompute()
     }
 
     /** Updates the optional note. */
     fun onNoteChange(note: String) {
-        _uiState.value = _uiState.value.copy(note = note)
+        updateDraft(_uiState.value.copy(note = note))
     }
 
     /** Shows or hides the calibration sheet. */
     fun setCalibrationOpen(open: Boolean) {
+        savedStateHandle[KEY_CALIBRATION_OPEN] = open
         _calibration.value = _calibration.value.copy(open = open)
     }
 
     /** Stores the swatch color read from a photo and refits the strength. */
     fun setMeasured(measured: Rgb) {
+        savedStateHandle[KEY_MEASURED] = measured.toArgbInt()
         _calibration.value = _calibration.value.copy(measured = measured)
         recompute()
     }
 
     /** Chooses the paint mixed with the edited one and refits. */
     fun setPartner(partner: Paint) {
+        savedStateHandle[KEY_PARTNER_ID] = partner.id
         _calibration.value = _calibration.value.copy(partner = partner)
         recompute()
     }
 
     /** Sets the parts of the edited paint, clamped to [MIN_CALIBRATION_PARTS]..[MAX_CALIBRATION_PARTS]. */
     fun setPaintParts(parts: Int) {
-        _calibration.value = _calibration.value.copy(
-            paintParts = parts.coerceIn(MIN_CALIBRATION_PARTS, MAX_CALIBRATION_PARTS),
-        )
+        val clamped = parts.coerceIn(MIN_CALIBRATION_PARTS, MAX_CALIBRATION_PARTS)
+        savedStateHandle[KEY_PAINT_PARTS] = clamped
+        _calibration.value = _calibration.value.copy(paintParts = clamped)
         recompute()
     }
 
     /** Sets the parts of the partner paint, clamped to [MIN_CALIBRATION_PARTS]..[MAX_CALIBRATION_PARTS]. */
     fun setPartnerParts(parts: Int) {
-        _calibration.value = _calibration.value.copy(
-            partnerParts = parts.coerceIn(MIN_CALIBRATION_PARTS, MAX_CALIBRATION_PARTS),
-        )
+        val clamped = parts.coerceIn(MIN_CALIBRATION_PARTS, MAX_CALIBRATION_PARTS)
+        savedStateHandle[KEY_PARTNER_PARTS] = clamped
+        _calibration.value = _calibration.value.copy(partnerParts = clamped)
         recompute()
     }
 
     /** Copies the fitted strength into the editor and closes the sheet; Save still stores it. */
     fun applyCalibration() {
         val result = _calibration.value.result ?: return
-        _uiState.value = _uiState.value.copy(tintingStrength = result.strength)
-        _calibration.value = _calibration.value.copy(open = false)
+        updateDraft(_uiState.value.copy(tintingStrength = result.strength))
+        setCalibrationOpen(false)
+        recompute()
     }
 
     /** Fits the strength for the current inputs on [computeDispatcher]. */
     private fun recompute() {
         fitJob?.cancel()
         val calibration = _calibration.value
+        _calibration.value = calibration.copy(result = null)
         val partner = calibration.partner
         val measured = calibration.measured
-        if (partner == null || measured == null) {
-            _calibration.value = calibration.copy(result = null)
-            return
-        }
         val state = _uiState.value
+        if (partner == null || measured == null || state.loading) return
         val input = CalibrationInput(
             paint = state.color,
             paintParts = calibration.paintParts.toDouble(),
@@ -273,6 +303,16 @@ class PaintEditorViewModel(
     }
 
     companion object {
+        private const val KEY_DRAFT_NAME = "draft_name"
+        private const val KEY_DRAFT_COLOR = "draft_color"
+        private const val KEY_DRAFT_STRENGTH = "draft_strength"
+        private const val KEY_DRAFT_NOTE = "draft_note"
+        private const val KEY_CALIBRATION_OPEN = "calibration_open"
+        private const val KEY_PARTNER_ID = "calibration_partner_id"
+        private const val KEY_PAINT_PARTS = "calibration_paint_parts"
+        private const val KEY_PARTNER_PARTS = "calibration_partner_parts"
+        private const val KEY_MEASURED = "calibration_measured_argb"
+
         /** Route argument holding the palette id. */
         const val PALETTE_ID_ARG: String = "paletteId"
 

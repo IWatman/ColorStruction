@@ -19,6 +19,8 @@ import androidx.room.Relation
  * @property deltaE CIEDE2000 difference between the recipe result and the target.
  * @property createdAt creation timestamp in epoch milliseconds, used for ordering.
  * @property note optional free-form user note.
+ * @property resultArgb predicted color; absent for favorites saved before this was recorded.
+ * @property totalAmountMl dose total when saved in volume mode; otherwise absent.
  */
 @Entity(tableName = "favorite_recipe")
 data class FavoriteRecipeEntity(
@@ -28,6 +30,8 @@ data class FavoriteRecipeEntity(
     val deltaE: Double,
     val createdAt: Long,
     val note: String? = null,
+    val resultArgb: Int? = null,
+    val totalAmountMl: Int? = null,
 )
 
 /**

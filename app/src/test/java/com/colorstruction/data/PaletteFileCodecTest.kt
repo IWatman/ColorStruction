@@ -1,18 +1,22 @@
 package com.colorstruction.data
 
+import android.app.Application
 import com.colorstruction.color.Rgb
 import com.colorstruction.mixing.PaletteType
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** JVM tests for [PaletteFileCodec] and [suggestedFileName]. Needs Robolectric for `org.json`. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class PaletteFileCodecTest {
 
     private val white = Rgb.parseHex("#F5F3EF")!!
@@ -46,11 +50,13 @@ class PaletteFileCodecTest {
     @Test
     fun roundTripKeepsEveryField() {
         val data = PaletteFileData(
-            name = "Basic Acrylic",
+            name = " Basic Acrylic ",
             type = PaletteType.WATERCOLOR,
             paints = listOf(
                 PaintFileData("Titanium White", white, 1.0, null),
-                PaintFileData("Ultramarine", blue, 0.75, "cool blue"),
+                PaintFileData(" Ultramarine ", blue, 0.75, "  cool blue 🖌  "),
+                PaintFileData("White", white, 10.0, " "),
+                PaintFileData("Blue", blue, 0.1, ""),
             ),
         )
 
@@ -74,6 +80,7 @@ class PaletteFileCodecTest {
         assertEquals(PaletteFileException.Reason.NOT_A_PALETTE, reasonOf("not json at all"))
         assertEquals(PaletteFileException.Reason.NOT_A_PALETTE, reasonOf("""{"hello":1}"""))
         assertEquals(PaletteFileException.Reason.NOT_A_PALETTE, reasonOf("""[{"format":"x"}]"""))
+        assertEquals(PaletteFileException.Reason.NOT_A_PALETTE, reasonOf(json() + "junk"))
     }
 
     @Test
@@ -107,21 +114,29 @@ class PaletteFileCodecTest {
             PaletteFileException.Reason.TOO_LARGE,
             reasonOf("x".repeat(PaletteFileCodec.MAX_TEXT_LENGTH + 1)),
         )
+        assertEquals(
+            PaletteFileException.Reason.TOO_LARGE,
+            reasonOf("字".repeat(PaletteFileCodec.MAX_UTF8_BYTES / 3 + 1)),
+        )
+        assertEquals(
+            PaletteFileException.Reason.TOO_LARGE,
+            reasonOf(json().dropLast(1) + ""","nested":""" + "[".repeat(40) + "0" + "]".repeat(40) + "}"),
+        )
     }
 
     @Test
-    fun clampsStrengthAndFallsBackToDefaults() {
+    fun missingStrengthDefaultsButInvalidValuesAreRejected() {
         val decoded = PaletteFileCodec.decode(
             json(
-                paint(name = "high", strength = "50.0"),
-                paint(name = "low", strength = "0.01"),
                 """{"name":"missing","color":"#FFFFFF"}""",
-                paint(name = "broken", strength = "\"abc\""),
                 paint(name = "strong", strength = "6.5"),
             ),
         )
 
-        assertEquals(listOf(10.0, 0.1, 1.0, 1.0, 6.5), decoded.paints.map { it.tintingStrength })
+        assertEquals(listOf(1.0, 6.5), decoded.paints.map { it.tintingStrength })
+        for (strength in listOf("50.0", "0.01", "\"abc\"", "null")) {
+            assertEquals(PaletteFileException.Reason.INVALID, reasonOf(json(paint(strength = strength))))
+        }
     }
 
     @Test
@@ -134,14 +149,47 @@ class PaletteFileCodecTest {
     }
 
     @Test
-    fun truncatesLongNamesAndNotes() {
-        val decoded = PaletteFileCodec.decode(
-            json(paint(name = "n".repeat(200), note = "\"${"m".repeat(700)}\""), name = "P".repeat(200)),
-        )
+    fun rejectsLongNamesAndNotesInsteadOfTruncatingThem() {
+        val longName = "n".repeat(PaletteFileCodec.MAX_NAME_LENGTH + 1)
+        val longNote = "m".repeat(PaletteFileCodec.MAX_NOTE_LENGTH + 1)
+        assertEquals(PaletteFileException.Reason.TOO_LARGE, reasonOf(json(name = longName)))
+        assertEquals(PaletteFileException.Reason.TOO_LARGE, reasonOf(json(paint(name = longName))))
+        assertEquals(PaletteFileException.Reason.TOO_LARGE, reasonOf(json(paint(note = "\"$longNote\""))))
 
-        assertEquals(PaletteFileCodec.MAX_NAME_LENGTH, decoded.name.length)
-        assertEquals(PaletteFileCodec.MAX_NAME_LENGTH, decoded.paints.single().name.length)
-        assertEquals(PaletteFileCodec.MAX_NOTE_LENGTH, decoded.paints.single().note?.length)
+        val palette = PaletteFileData("P", PaletteType.OPAQUE, listOf(PaintFileData("paint", blue)))
+        assertCannotEncode(palette.copy(name = longName), PaletteFileException.Reason.TOO_LARGE)
+        assertCannotEncode(
+            palette.copy(paints = listOf(PaintFileData("paint", blue, note = longNote))),
+            PaletteFileException.Reason.TOO_LARGE,
+        )
+    }
+
+    @Test
+    fun exportEnforcesPaintCountAndSerializedSize() {
+        val paint = PaintFileData("n", blue)
+        val palette = PaletteFileData("P", PaletteType.OPAQUE, List(PaletteFileCodec.MAX_PAINTS) { paint })
+        assertEquals(palette, PaletteFileCodec.decode(PaletteFileCodec.encode(palette)))
+        assertCannotEncode(palette.copy(paints = palette.paints + paint), PaletteFileException.Reason.TOO_LARGE)
+
+        // Every field fits individually; JSON escaping and UTF-8 bytes make the full file too big.
+        val large = paint.copy(name = "字".repeat(100), note = "字".repeat(300) + "\u0001".repeat(200))
+        assertCannotEncode(palette.copy(paints = palette.paints.map { large }), PaletteFileException.Reason.TOO_LARGE)
+        val escaped = paint.copy(note = "\u0001".repeat(500))
+        assertCannotEncode(palette.copy(paints = palette.paints.map { escaped }), PaletteFileException.Reason.TOO_LARGE)
+    }
+
+    @Test
+    fun exportRejectsValuesThatCouldOnlyBeEncodedLossily() {
+        val paint = PaintFileData("p", blue)
+        val data = PaletteFileData("P", PaletteType.OPAQUE, listOf(paint))
+        for (badPaint in listOf(paint.copy(note = "\uD800"), paint.copy(tintingStrength = Double.NaN))) {
+            assertCannotEncode(data.copy(paints = listOf(badPaint)), PaletteFileException.Reason.INVALID)
+        }
+    }
+
+    private fun assertCannotEncode(data: PaletteFileData, reason: PaletteFileException.Reason) {
+        val error = assertThrows(PaletteFileException::class.java) { PaletteFileCodec.encode(data) }
+        assertEquals(reason, error.reason)
     }
 
     @Test

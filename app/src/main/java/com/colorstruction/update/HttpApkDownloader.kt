@@ -1,28 +1,47 @@
 package com.colorstruction.update
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.coroutineContext
 
 /** [ApkDownloader] that streams the APK with [HttpURLConnection] into `cacheDir/updates`. */
-class HttpApkDownloader(
+class HttpApkDownloader internal constructor(
     cacheDir: File,
-    private val connectTimeoutMs: Int = TIMEOUT_MS,
-    private val readTimeoutMs: Int = TIMEOUT_MS,
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+    private val openConnection: (URL) -> HttpURLConnection,
 ) : ApkDownloader {
 
+    constructor(
+        cacheDir: File,
+        connectTimeoutMs: Int = TIMEOUT_MS,
+        readTimeoutMs: Int = TIMEOUT_MS,
+    ) : this(cacheDir, connectTimeoutMs, readTimeoutMs, { it.openConnection() as HttpURLConnection })
+
     private val updatesDir = File(cacheDir, DIR_NAME)
+    private val cacheLock = Mutex()
 
     /** The file [download] writes for [tag]. */
     fun fileFor(tag: String): File = File(updatesDir, "$FILE_PREFIX$tag.apk")
 
     override fun download(asset: ReleaseAsset, tag: String): Flow<ApkDownloadEvent> = flow {
+        // A retry must wait for the previous HTTP producer's finally block, not just the
+        // cancellation of its collector. Startup cleanup shares the same lock.
+        cacheLock.withLock { downloadLocked(asset, tag) }
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun FlowCollector<ApkDownloadEvent>.downloadLocked(asset: ReleaseAsset, tag: String) {
         updatesDir.mkdirs()
         // Only one update is ever pending: drop whatever was cached before.
         updatesDir.listFiles()?.forEach { it.delete() }
@@ -40,6 +59,7 @@ class HttpApkDownloader(
                     part.outputStream().use { output ->
                         val buffer = ByteArray(BUFFER_SIZE)
                         while (true) {
+                            coroutineContext.ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
                             output.write(buffer, 0, read)
@@ -58,6 +78,7 @@ class HttpApkDownloader(
             if (asset.size > 0 && written != asset.size) {
                 throw UpdateError.Download("expected ${asset.size} bytes, got $written")
             }
+            coroutineContext.ensureActive()
             if (!part.renameTo(target)) throw UpdateError.Download("cannot move the downloaded file")
             completed = true
             emit(ApkDownloadEvent.Finished(target))
@@ -65,22 +86,24 @@ class HttpApkDownloader(
             connection.disconnect()
             if (!completed) part.delete()
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     override suspend fun clearStale(versionName: String) = withContext(Dispatchers.IO) {
-        val current = Version.parse(versionName)
-        updatesDir.listFiles()?.forEach { file ->
-            val tag = file.name.removePrefix(FILE_PREFIX).removeSuffix(".apk")
-            val version = Version.parse(tag)
-            // Unparsable leftovers and anything not newer than the installed build are junk.
-            if (version == null || current == null || version <= current) file.delete()
+        cacheLock.withLock {
+            val current = Version.parse(versionName)
+            updatesDir.listFiles()?.forEach { file ->
+                val tag = file.name.removePrefix(FILE_PREFIX).removeSuffix(".apk")
+                val version = Version.parse(tag)
+                // Unparsable leftovers and anything not newer than the installed build are junk.
+                if (version == null || current == null || version <= current) file.delete()
+            }
         }
         Unit
     }
 
     private fun open(url: String): HttpURLConnection {
         val connection = try {
-            URL(url).openConnection() as HttpURLConnection
+            openConnection(URL(url))
         } catch (e: IOException) {
             throw UpdateError.Network(e.message, e)
         }

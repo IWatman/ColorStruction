@@ -31,6 +31,9 @@ interface PaintRepository {
     /** Creates a palette and returns its id. */
     suspend fun createPalette(name: String, type: PaletteType): Long
 
+    /** Chooses a free name and inserts the decoded palette and its paints in one transaction. */
+    suspend fun importPalette(data: PaletteFileData): Palette
+
     /** Changes the palette's display name; does nothing if the palette is gone. */
     suspend fun renamePalette(id: Long, name: String)
 
@@ -106,6 +109,25 @@ class RoomPaintRepository(
         paletteDao.insert(
             PaletteEntity(name = name, type = type.name, createdAt = clock()),
         )
+
+    override suspend fun importPalette(data: PaletteFileData): Palette = database.withTransaction {
+        val name = uniqueImportedPaletteName(data.name, paletteDao.getAll().map { it.name })
+        val palette = PaletteEntity(name = name, type = data.type.name, createdAt = clock())
+        val paletteId = paletteDao.insert(palette)
+        data.paints.forEachIndexed { index, paint ->
+            paintDao.insert(
+                PaintEntity(
+                    paletteId = paletteId,
+                    name = paint.name,
+                    colorArgb = paint.color.toArgbInt(),
+                    tintingStrength = paint.tintingStrength,
+                    note = paint.note,
+                    sortOrder = index,
+                ),
+            )
+        }
+        palette.copy(id = paletteId).toDomain()
+    }
 
     override suspend fun renamePalette(id: Long, name: String) {
         val current = paletteDao.getById(id) ?: return

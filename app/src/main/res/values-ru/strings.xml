@@ -4,6 +4,8 @@
 
     <string name="nav_mix">Смешивание</string>
     <string name="nav_paints">Мои краски</string>
+    <string name="nav_mix_short">Замес</string>
+    <string name="nav_paints_short">Краски</string>
     <string name="nav_favorites">Избранное</string>
     <string name="nav_settings">Настройки</string>
 
@@ -137,6 +139,7 @@
     <string name="add_paint">Добавить краску</string>
     <string name="delete_paint">Удалить краску</string>
     <string name="paint_deleted">Краска %1$s удалена</string>
+    <string name="paint_undo_failed">Не удалось вернуть краску: её палитра удалена</string>
     <string name="undo">Отменить</string>
     <string name="no_paints">В этой палитре пока нет красок. Нажмите +, чтобы добавить.</string>
     <string name="move_up">Переместить вверх</string>
@@ -153,7 +156,10 @@
     <string name="import_error_not_palette">Это не файл палитры ColorStruction</string>
     <string name="import_error_newer_version">Палитра создана в более новой версии приложения — обновите ColorStruction</string>
     <string name="import_error_damaged">Файл палитры повреждён</string>
+    <string name="import_error_storage">Не удалось сохранить импортированную палитру</string>
     <string name="import_error_too_large">Файл палитры слишком большой</string>
+    <string name="import_error_read_failed">Не удалось прочитать файл палитры</string>
+    <string name="palette_export_too_large">Палитра превышает ограничения формата и не может быть экспортирована</string>
 
     <string name="new_paint">Новая краска</string>
     <string name="edit_paint">Изменить краску</string>
@@ -176,4 +182,35 @@
     <string name="apply">Применить</string>
     <string name="pick_swatch_color">Выбрать цвет</string>
     <string name="save">Сохранить</string>
+    <string name="scheme_title">Цветовые схемы</string>
+    <string name="scheme_save">Сохранить схему в избранное</string>
+    <string name="scheme_saved">Схема добавлена в избранное</string>
+    <string name="scheme_save_failed">Не удалось сохранить схему</string>
+    <string name="scheme_more">Другие действия со схемой</string>
+    <string name="scheme_delete">Удалить схему из избранного</string>
+    <string name="scheme_deleted">Схема удалена</string>
+    <string name="scheme_delete_failed">Не удалось удалить схему</string>
+    <string name="no_favorite_schemes">Сохранённых схем пока нет. Нажмите ☆ на экране «Цветовые схемы», чтобы добавить схему в избранное.</string>
+    <string name="scheme_mono">Моно</string>
+    <string name="scheme_complement">Контраст</string>
+    <string name="scheme_triad">Триада</string>
+    <string name="scheme_tetrad">Тетрада</string>
+    <string name="scheme_analogous">Аналогия</string>
+    <string name="scheme_accented">С акцентом</string>
+    <string name="scheme_wheel">Потяните основной маркер для смены тона или боковой для изменения угла</string>
+    <string name="scheme_tune">Настройка цветов</string>
+    <string name="scheme_reset">Сбросить схему</string>
+    <string name="scheme_invert">Повернуть на 180°</string>
+    <string name="scheme_copy_all">Скопировать все HEX-коды</string>
+    <string name="scheme_copy">Скопировать HEX-код</string>
+    <string name="scheme_mix">Подобрать краски</string>
+    <string name="scheme_select">Выберите оттенок</string>
+    <string name="scheme_neutral">Чтобы увидеть разные цвета, нажмите на центр круга и увеличьте насыщенность и яркость.</string>
+    <string name="scheme_hue">Тон</string>
+    <string name="scheme_angle">Угол</string>
+    <string name="scheme_decrease">Уменьшить — %1$s</string>
+    <string name="scheme_increase">Увеличить — %1$s</string>
+    <string name="scheme_saturation">Насыщенность</string>
+    <string name="scheme_brightness">Яркость</string>
+    <string name="scheme_contrast">Контраст оттенков</string>
 </resources>

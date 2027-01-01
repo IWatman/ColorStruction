@@ -13,16 +13,15 @@ class VersionTest {
     fun `parses tags with a leading v and plain versions`() {
         assertEquals(Version(0, 1, 0), Version.parse("v0.1.0"))
         assertEquals(Version(0, 1, 0), Version.parse("0.1.0"))
-        assertEquals(Version(1, 2, 3), Version.parse(" V1.2.3 "))
-        assertEquals(Version(2, 0, 0), Version.parse("2.0"))
-        assertEquals(Version(3, 0, 0), Version.parse("v3"))
+        assertEquals(Version(1, 2, 3), Version.parse("v1.2.3"))
     }
 
     @Test
-    fun `ignores pre-release and build suffixes`() {
-        assertEquals(Version(0, 1, 0), Version.parse("0.1.0-beta"))
-        assertEquals(Version(0, 2, 0), Version.parse("v0.2.0-rc1.2"))
-        assertEquals(Version(1, 0, 0), Version.parse("1.0.0+42"))
+    fun `rejects noncanonical versions`() {
+        listOf("0.1.0-beta", "v0.2.0-rc1.2", "1.0.0+42", "v1.0.0.1", "1.2", "v3",
+            "v1..1", "01.0.1", "v1.01.0", " v1.2.3 ", "V1.2.3").forEach {
+            assertNull(it, Version.parse(it))
+        }
     }
 
     @Test
@@ -36,9 +35,19 @@ class VersionTest {
     @Test
     fun `compares numerically part by part`() {
         assertTrue(Version.parse("0.10.0")!! > Version.parse("0.9.9")!!)
+        assertTrue(Version.parse("1.1.0")!! > Version.parse("1.0.99")!!)
         assertTrue(Version.parse("1.0.0")!! > Version.parse("0.99.99")!!)
         assertEquals(0, Version.parse("1.2.3")!!.compareTo(Version.parse("v1.2.3")!!))
         assertEquals("1.2.3", Version(1, 2, 3).toString())
+    }
+
+    @Test
+    fun `rejects version code collisions and overflow`() {
+        listOf("1.0.100", "0.100.0", "210000.0.1", "210001.0.0", "2147483648.0.0", "0.0.0")
+            .forEach { assertNull(it, Version.parse(it)) }
+        assertTrue(isNewer("v210000.0.0", "209999.99.99"))
+        assertFalse(isNewer("v1.0.100", "1.0.99"))
+        assertFalse(isNewer("v0.100.0", "0.99.99"))
     }
 
     @Test

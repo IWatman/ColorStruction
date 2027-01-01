@@ -1,5 +1,6 @@
 package com.colorstruction.data
 
+import android.app.Application
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Migration tests for [ColorStructionDatabase].
@@ -16,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
  * which lets [MigrationTestHelper] find them when running under Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class FavoriteMigrationTest {
 
     @get:Rule
@@ -61,6 +64,56 @@ class FavoriteMigrationTest {
             db.query("SELECT COUNT(*) FROM favorite_component WHERE favoriteId = 1").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(1, cursor.getInt(0))
+            }
+        }
+    }
+
+    @Test
+    fun migrate2To3KeepsExistingFavoritesWithoutInventingPredictions() {
+        val name = "favorite-prediction-migration.db"
+        helper.createDatabase(name, 2).use { db ->
+            db.execSQL(
+                "INSERT INTO favorite_recipe (id, targetArgb, paletteName, deltaE, createdAt, note) " +
+                    "VALUES (1, $ULTRAMARINE, 'Acrylic', 1.5, 99, NULL)",
+            )
+            db.execSQL(
+                "INSERT INTO favorite_component (id, favoriteId, position, paintName, colorArgb, " +
+                    "isWater, weight) VALUES (1, 1, 0, 'Ultramarine', $ULTRAMARINE, 0, 1.0)",
+            )
+        }
+
+        helper.runMigrationsAndValidate(name, 3, true).use { db ->
+            db.query(
+                "SELECT targetArgb, resultArgb, totalAmountMl, paintName FROM favorite_recipe " +
+                    "JOIN favorite_component ON favorite_recipe.id = favorite_component.favoriteId",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(ULTRAMARINE, cursor.getInt(0))
+                assertTrue(cursor.isNull(1))
+                assertTrue(cursor.isNull(2))
+                assertEquals("Ultramarine", cursor.getString(3))
+            }
+        }
+    }
+
+    @Test
+    fun migrate3To4AddsSchemesAndKeepsRecipes() {
+        val name = "scheme-migration.db"
+        helper.createDatabase(name, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO favorite_recipe (id, targetArgb, paletteName, deltaE, createdAt, resultArgb, totalAmountMl) " +
+                    "VALUES (1, $ULTRAMARINE, 'Acrylic', 1.5, 99, $ULTRAMARINE, 75)",
+            )
+        }
+        helper.runMigrationsAndValidate(name, 4, true).use { db ->
+            db.query("SELECT resultArgb, totalAmountMl FROM favorite_recipe WHERE id = 1").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(ULTRAMARINE, it.getInt(0))
+                assertEquals(75, it.getInt(1))
+            }
+            db.query("SELECT COUNT(*) FROM favorite_scheme").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
             }
         }
     }

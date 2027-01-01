@@ -35,7 +35,7 @@ private val SAMPLE_LABELS = listOf(R.string.sample_1px, R.string.sample_3, R.str
 /**
  * Bottom panel of the eyedropper: the sampled color with its HEX value and the sample size.
  *
- * @param argb currently sampled (opaque) color
+ * @param argb currently sampled (opaque) color, or `null` over a fully transparent area
  * @param selectedIndex index into the 1 px / 3×3 / 5×5 choices
  * @param whiteBalanceOn whether a white reference is set for this photo
  * @param canSetWhite whether the spot under the crosshair is light enough to be the white
@@ -45,7 +45,7 @@ private val SAMPLE_LABELS = listOf(R.string.sample_1px, R.string.sample_3, R.str
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EyedropperBottomBar(
-    argb: Int,
+    argb: Int?,
     selectedIndex: Int,
     onSelectSampleSize: (Int) -> Unit,
     whiteBalanceOn: Boolean,
@@ -69,7 +69,7 @@ fun EyedropperBottomBar(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(argb))
+                        .background(argb?.let { Color(it) } ?: Color.Transparent)
                         .border(
                             width = 1.dp,
                             color = MaterialTheme.colorScheme.outlineVariant,
@@ -77,7 +77,7 @@ fun EyedropperBottomBar(
                         ),
                 )
                 Text(
-                    text = Rgb.fromArgbInt(argb).toHex(),
+                    text = argb?.let { Rgb.fromArgbInt(it).toHex() } ?: "—",
                     style = MaterialTheme.typography.titleLarge,
                 )
             }

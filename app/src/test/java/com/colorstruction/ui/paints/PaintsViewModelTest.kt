@@ -18,6 +18,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -107,11 +109,11 @@ class PaintsViewModelTest {
             PaintsViewModel(repository, FakeSettingsStore(AppSettings(activePaletteId = 1L))),
         )
 
-        viewModel.deletePaint(viewModel.uiState.value.paints[1])
+        val deleted = requireNotNull(viewModel.deletePaint(11L))
         advanceUntilIdle()
         assertEquals(listOf("Red", "Green"), viewModel.uiState.value.paints.map { it.name })
 
-        viewModel.undoDeletePaint()
+        assertTrue(viewModel.undoDeletePaint(deleted))
         advanceUntilIdle()
 
         val paints = viewModel.uiState.value.paints
@@ -119,6 +121,37 @@ class PaintsViewModelTest {
         assertEquals(listOf(0, 1, 2), paints.map { it.sortOrder })
         assertEquals("note", paints[1].note)
         assertEquals(1.5, paints[1].tintingStrength, 0.0001)
+    }
+
+    @Test
+    fun undoAfterTwoDeletesRestoresThePaintFromTheFirstNotification() = runTest(dispatcher) {
+        val repository = FakePaintRepository(
+            palettes = listOf(opaquePalette),
+            paints = listOf(paint(10L, 1L, "Red", 0), paint(11L, 1L, "Blue", 1), paint(12L, 1L, "Green", 2)),
+        )
+        val viewModel = PaintsViewModel(repository, FakeSettingsStore())
+
+        val first = requireNotNull(viewModel.deletePaint(10L))
+        val second = requireNotNull(viewModel.deletePaint(11L))
+        assertTrue(viewModel.undoDeletePaint(first))
+        assertEquals(listOf("Red", "Green"), repository.getPaints(1L).map { it.name })
+        assertTrue(viewModel.undoDeletePaint(second))
+        assertEquals(listOf("Red", "Blue", "Green"), repository.getPaints(1L).map { it.name })
+    }
+
+    @Test
+    fun undoCannotRestorePaintInDeletedPalette() = runTest(dispatcher) {
+        val repository = FakePaintRepository(
+            palettes = listOf(opaquePalette),
+            paints = listOf(paint(10L, 1L, "Red", 0)),
+        )
+        val viewModel = observe(PaintsViewModel(repository, FakeSettingsStore()))
+        val deleted = requireNotNull(viewModel.deletePaint(10L))
+        viewModel.deletePalette(1L)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.undoDeletePaint(deleted))
+        assertTrue(repository.getPaints(1L).isEmpty())
     }
 
     @Test

@@ -2,13 +2,16 @@ package com.colorstruction.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -106,8 +109,8 @@ interface SettingsStore {
  * DataStore-backed settings storage.
  *
  * Reads are exposed as a [Flow] that emits the current values immediately and again after
- * every write. Values are normalized on read, so a corrupted or outdated preferences file
- * still produces a valid [AppSettings].
+ * every write. Values are normalized on read, and the app's store replaces a corrupted
+ * preferences file with empty preferences so subsequent writes work normally.
  *
  * @param dataStore the preferences store to read and write; tests pass a temporary file.
  */
@@ -185,13 +188,33 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
 
         /** Settings stored in the app's private storage, shared by the whole process. */
         fun fromContext(context: Context): SettingsRepository =
-            SettingsRepository(context.applicationContext.settingsDataStore)
+            SettingsRepository(settingsDataStore(context.applicationContext))
     }
 }
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "settings",
-)
+/** Name of the preferences file inside the app's private storage. */
+private const val SETTINGS_FILE_NAME = "settings"
+
+/**
+ * Active settings stores, one per preferences file.
+ *
+ * DataStore forbids two active instances on the same file. The cache is keyed by path rather
+ * than by context so a new application context (as in Robolectric sandboxes) gets its own
+ * store instead of reusing a store bound to another data directory.
+ */
+private val settingsStores = HashMap<String, DataStore<Preferences>>()
+
+private fun settingsDataStore(context: Context): DataStore<Preferences> {
+    val file = context.preferencesDataStoreFile(SETTINGS_FILE_NAME)
+    return synchronized(settingsStores) {
+        settingsStores.getOrPut(file.absolutePath) {
+            PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                produceFile = { file },
+            )
+        }
+    }
+}
 
 private val KEY_ACTIVE_PALETTE_ID = longPreferencesKey("active_palette_id")
 private val KEY_MAX_COMPONENTS = intPreferencesKey("max_components")

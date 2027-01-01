@@ -191,6 +191,7 @@ class MixViewModelTest {
 
         val recipe = viewModel.uiState.value.recipes.first()
         viewModel.saveFavorite(recipe)
+        viewModel.saveFavorite(recipe)
         advanceUntilIdle()
 
         val saved = favorites.favorites().first().single()
@@ -212,10 +213,27 @@ class MixViewModelTest {
     }
 
     @Test
+    fun recipeFromPreviousTargetCannotBeSavedDuringDebounce() = runTest(dispatcher) {
+        val favorites = FakeFavoriteRepository()
+        val viewModel = observe(createViewModel(filledRepository(), favorites = favorites))
+        viewModel.setTarget(blue)
+        advanceUntilIdle()
+        val oldRecipe = viewModel.uiState.value.recipes.first()
+
+        viewModel.setTarget(yellow)
+        viewModel.saveFavorite(oldRecipe)
+        advanceUntilIdle()
+
+        assertTrue(favorites.favorites().first().isEmpty())
+        assertEquals("Yellow", viewModel.uiState.value.recipes.first().singlePaintName())
+    }
+
+    @Test
     fun amountModeLabelsSumToTheTotal() = runTest(dispatcher) {
         val settings = FakeSettingsStore(AppSettings(activePaletteId = 1L, totalAmount = 50))
+        val favorites = FakeFavoriteRepository()
         val viewModel = observe(
-            createViewModel(filledRepository(), settings, amountLabel = { Amounts.formatAmount(it) + " ml" }),
+            createViewModel(filledRepository(), settings, favorites, amountLabel = { Amounts.formatAmount(it) + " ml" }),
         )
         viewModel.setTarget(oliveTarget)
         advanceUntilIdle()
@@ -235,6 +253,12 @@ class MixViewModelTest {
             // 50 ml is measured in ½ ml steps.
             assertEquals(0.0, (label.removeSuffix(" ml").toDouble() * 2.0) % 1.0, 1e-9)
         }
+        viewModel.saveFavorite(recipe)
+        advanceUntilIdle()
+        val saved = favorites.favorites().first().single()
+        assertEquals(50, saved.totalAmountMl)
+        assertEquals(recipe.roundedResult.toArgbInt(), saved.result?.toArgbInt())
+        assertEquals(recipe.componentLabels, saved.components.map { Amounts.formatAmount(it.weight * 50) + " ml" })
     }
 
     @Test

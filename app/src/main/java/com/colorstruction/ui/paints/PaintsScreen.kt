@@ -125,8 +125,8 @@ fun PaintsScreen(
                             onMoveUp = { viewModel.movePaint(index, index - 1) },
                             onMoveDown = { viewModel.movePaint(index, index + 1) },
                             onDelete = {
-                                viewModel.deletePaint(paint)
                                 scope.launch {
+                                    val deleted = viewModel.deletePaint(paint.id) ?: return@launch
                                     val result = snackbarHostState.showSnackbar(
                                         message = context.getString(
                                             R.string.paint_deleted,
@@ -134,8 +134,12 @@ fun PaintsScreen(
                                         ),
                                         actionLabel = context.getString(R.string.undo),
                                     )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.undoDeletePaint()
+                                    if (result == SnackbarResult.ActionPerformed &&
+                                        !viewModel.undoDeletePaint(deleted)
+                                    ) {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.paint_undo_failed),
+                                        )
                                     }
                                 }
                             },

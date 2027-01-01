@@ -145,11 +145,11 @@ object Proportions {
         for (totalHalves in 1..maxHalves) {
             val halves = roundToHalves(proportions, totalHalves, maxHalves)
             if (halves.isEmpty()) continue
-            val parts = withWholeSmallest(halves.map { it / 2.0 })
+            val parts = withWholeSmallest(halves.map { it / 2.0 }, maxTotal)
             if (parts.sum() <= maxTotal + EPSILON) candidates.add(parts)
         }
         // Guarantee that the plain rounding of toParts is always among the candidates.
-        val plain = withWholeSmallest(toParts(weights))
+        val plain = toParts(weights)
         if (plain.isNotEmpty() && plain.sum() <= maxTotal + EPSILON &&
             plain.all { it == 0.0 || it >= PART_STEP - EPSILON }
         ) {
@@ -169,16 +169,16 @@ object Proportions {
         for (halves in 1..maxTotal * 2) {
             val scaled = weights.map { it / total * halves }
             if (scaled.all { abs(it - it.roundToInt()) < 1e-6 }) {
-                return withWholeSmallest(scaled.map { it.roundToInt() / 2.0 })
+                return withWholeSmallest(scaled.map { it.roundToInt() / 2.0 }, maxTotal)
             }
         }
         return toParts(weights)
     }
 
-    /** Doubles [parts] when the smallest non-zero part is ½, so `½ : ½` reads as `1 : 1`. */
-    private fun withWholeSmallest(parts: List<Double>): List<Double> {
+    /** Reads `½ : ½` as `1 : 1` when both representations fit within [maxTotal]. */
+    private fun withWholeSmallest(parts: List<Double>, maxTotal: Int): List<Double> {
         val smallest = parts.filter { it > 0.0 }.minOrNull() ?: return parts
-        return if (smallest < 1.0 - EPSILON) parts.map { it * 2.0 } else parts
+        return if (smallest < 1.0 - EPSILON && parts.sum() * 2 <= maxTotal) parts.map { it * 2.0 } else parts
     }
 
     /**
@@ -335,13 +335,15 @@ object Proportions {
         val minimumRank: Int,
     ) {
         /**
-         * Prefers a readable minimum component (1 before ½), then a smaller ratio error,
-         * then a smaller total (a simpler recipe).
+         * Prefers a minimum component of 1 or ½, then a smaller ratio error. Ties prefer a
+         * whole base part and then a smaller total.
          */
         fun isBetterThan(other: Candidate): Boolean = when {
-            minimumRank != other.minimumRank -> minimumRank < other.minimumRank
+            (minimumRank == MINIMUM_UNIT) != (other.minimumRank == MINIMUM_UNIT) ->
+                minimumRank < other.minimumRank
             error < other.error - EPSILON -> true
             abs(error - other.error) > EPSILON -> false
+            minimumRank != other.minimumRank -> minimumRank < other.minimumRank
             else -> parts.sum() < other.parts.sum()
         }
     }

@@ -128,6 +128,31 @@ class PaintEditorViewModelTest {
     }
 
     @Test
+    fun recreatingAnEditorKeepsUnsavedPaintAndCalibrationInputs() = runTest(dispatcher) {
+        val partner = existingPaint.copy(id = 11L, name = "White", color = Rgb.WHITE)
+        val repository = FakePaintRepository(palettes = listOf(palette), paints = listOf(existingPaint, partner))
+        val state = handle(paintId = 10L)
+        val original = PaintEditorViewModel(repository, state, dispatcher)
+        advanceUntilIdle()
+        val draftColor = requireNotNull(Rgb.parseHex("#123ABC"))
+        original.onNameChange("Unsaved red")
+        original.onColorChange(draftColor)
+        original.onTintingStrengthChange(0.75)
+        original.onNoteChange("Draft note")
+        original.setPartner(partner)
+        original.setPaintParts(3)
+        original.setPartnerParts(6)
+        original.setCalibrationOpen(true)
+        original.setMeasured(draftColor)
+
+        val restored = PaintEditorViewModel(repository, state, dispatcher)
+        advanceUntilIdle()
+        assertEquals(original.uiState.value, restored.uiState.value)
+        assertEquals(original.calibration.value, restored.calibration.value)
+        assertEquals(existingPaint, repository.getPaint(existingPaint.id))
+    }
+
+    @Test
     fun blankNameCannotBeSaved() = runTest(dispatcher) {
         val repository = FakePaintRepository(palettes = listOf(palette))
         val viewModel = observe(PaintEditorViewModel(repository, handle()))

@@ -7,13 +7,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /**
- * The app database: palettes with their paints, plus saved favorite recipes.
+ * The app database: palettes with their paints, saved recipes and color schemes.
  *
  * Schema JSON is exported to `app/schemas` (see the `room.schemaLocation` KSP argument) and is
  * committed to the repository, which lets later versions be tested for migrations.
  *
- * Version history: 1 = palettes and paints; 2 adds the favorite tables (auto-migrated, the new
- * tables are simply created).
+ * Version history: 1 = palettes and paints; 2 adds favorites; 3 adds the favorite prediction and dose total.
+ * Version 4 adds saved color schemes independently of recipe favorites.
  */
 @Database(
     entities = [
@@ -21,10 +21,15 @@ import androidx.room.RoomDatabase
         PaintEntity::class,
         FavoriteRecipeEntity::class,
         FavoriteComponentEntity::class,
+        FavoriteSchemeEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
+    ],
 )
 abstract class ColorStructionDatabase : RoomDatabase() {
 
@@ -36,6 +41,8 @@ abstract class ColorStructionDatabase : RoomDatabase() {
 
     /** Access to saved favorite recipes. */
     abstract fun favoriteDao(): FavoriteDao
+
+    abstract fun favoriteSchemeDao(): FavoriteSchemeDao
 
     companion object {
         /** File name of the on-device database. */

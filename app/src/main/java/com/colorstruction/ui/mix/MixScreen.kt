@@ -7,8 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,6 +66,7 @@ const val PICKED_COLOR_KEY = "picked_color"
  */
 @Composable
 fun MixScreen(
+    onOpenScheme: (Rgb) -> Unit,
     onPickColor: (Rgb) -> Unit,
     onPickFromImage: (Uri) -> Unit,
     onPickCorrectionColor: (Rgb) -> Unit,
@@ -85,7 +91,6 @@ fun MixScreen(
     }
 
     var showCorrection by rememberSaveable { mutableStateOf(false) }
-    val correction by viewModel.correction.collectAsStateWithLifecycle()
     val correctionFlow = remember(savedStateHandle) {
         savedStateHandle?.getStateFlow<Int?>(CORRECTION_COLOR_KEY, null) ?: MutableStateFlow<Int?>(null)
     }
@@ -98,6 +103,7 @@ fun MixScreen(
         }
     }
     if (showCorrection) {
+        val correction by viewModel.correction.collectAsStateWithLifecycle()
         CorrectionSheet(
             target = target,
             state = correction,
@@ -113,11 +119,22 @@ fun MixScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { TargetSection(target, onPickColor, onPickFromImage) }
-        if (uiState.paintCount > 0) {
-            item {
-                OutlinedButton(onClick = { showCorrection = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(imageVector = Icons.Filled.AutoFixHigh, contentDescription = null)
-                    Text(stringResource(R.string.correction_open), Modifier.padding(start = 8.dp))
+        item {
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val action = Modifier.weight(1f).fillMaxHeight()
+                val padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                OutlinedButton(onClick = { onOpenScheme(target) }, modifier = action, contentPadding = padding) {
+                    Icon(Icons.Filled.ColorLens, contentDescription = null)
+                    Text(stringResource(R.string.scheme_title), Modifier.padding(start = 6.dp), textAlign = TextAlign.Center)
+                }
+                if (uiState.paintCount > 0) {
+                    OutlinedButton(onClick = { showCorrection = true }, modifier = action, contentPadding = padding) {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
+                        Text(stringResource(R.string.correction_open), Modifier.padding(start = 6.dp), textAlign = TextAlign.Center)
+                    }
                 }
             }
         }

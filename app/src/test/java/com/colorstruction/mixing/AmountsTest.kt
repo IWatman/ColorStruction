@@ -59,6 +59,19 @@ class AmountsTest {
     }
 
     @Test
+    fun coarseTotalKeepsTheRemainderInsteadOfRoundingTheBatchSize() {
+        for (total in 1001..1004) {
+            val result = Amounts.amounts(listOf(3.0, 1.0, 0.0), total.toDouble(), 5.0)
+
+            assertEquals(total.toDouble(), result.sum(), 0.0)
+            assertEquals(total.toDouble(), result.sumOf { Amounts.formatAmount(it).toDouble() }, 0.0)
+            assertEquals(1, result.count { it % 5.0 != 0.0 })
+            assertEquals(0.0, result.last(), 0.0)
+        }
+        assertEquals(listOf(1001.0), Amounts.amounts(listOf(1.0), 1001.0, 5.0))
+    }
+
+    @Test
     fun evenSplitWhenAllWeightsAreZero() {
         val result = Amounts.amounts(listOf(0.0, 0.0), 50.0, 0.5)
 

@@ -16,8 +16,7 @@ import com.colorstruction.mixing.accuracyOf
 /**
  * One recipe of the mix screen.
  *
- * @property displayWeights the painted shares shown to the user (parts, percents or parts
- *   behind the amounts).
+ * @property displayWeights the shares shown to the user (parts, percents or millilitres).
  * @property componentLabels those shares as ready-to-show text (`1½`, `35%`, `12.5 ml`).
  * @property proportionsText those shares as text, in component order.
  * @property roundedResult color of the mix with the rounded shares.
@@ -60,7 +59,7 @@ data class MixUiState(
  *
  * @param totalAmount total volume in millilitres, used by [RatioFormat.AMOUNT].
  * @param showRgbComparison whether to compute the naive RGB mixing comparison.
- * @param amountLabel formats one amount with its unit, for example `12.5 ml`.
+ * @param amountLabel formats one amount; the card adds the localized unit.
  */
 fun recipeUi(
     recipe: Recipe,
@@ -72,34 +71,33 @@ fun recipeUi(
     amountLabel: (Double) -> String = { Amounts.formatAmount(it) },
 ): RecipeUi {
     val weights = recipe.components.map { it.weight }
-    // Rounding to parts can cost accuracy, so prefer the simplest rounding that stays within
-    // half a ΔE of the unrounded recipe and fall back to the most accurate candidate.
-    val parts = Proportions
-        .partsCandidates(weights)
-        .take(Proportions.MAX_CANDIDATES)
-        .let { candidates ->
-            Proportions.chooseParts(candidates, recipe.deltaE) { candidate ->
-                solver.evaluate(target, recipe, candidate).deltaE
+    val displayWeights = when (ratioFormat) {
+        RatioFormat.AMOUNT -> {
+            val total = totalAmount.toDouble()
+            // Round directly to what can be measured, rather than rounding to parts first.
+            Amounts.amounts(weights, total, Amounts.amountStep(total))
+        }
+        RatioFormat.PARTS, RatioFormat.PERCENT -> {
+            // Prefer the simplest parts candidate within half a ΔE of the unrounded recipe.
+            val parts = Proportions.partsCandidates(weights).take(Proportions.MAX_CANDIDATES)
+                .let { candidates ->
+                    Proportions.chooseParts(candidates, recipe.deltaE) { candidate ->
+                        solver.evaluate(target, recipe, candidate).deltaE
+                    }
+                } ?: Proportions.toParts(weights)
+            if (ratioFormat == RatioFormat.PARTS) {
+                parts
+            } else {
+                Proportions.toPercents(parts).map { it.toDouble() }
             }
-        } ?: Proportions.toParts(weights)
-    // Every format shows the same recipe: amounts and percents are those parts re-expressed,
-    // so switching the format never changes what the user is told to mix.
-    val displayWeights: List<Double> = when (ratioFormat) {
-        RatioFormat.PARTS, RatioFormat.AMOUNT -> parts
-        RatioFormat.PERCENT -> Proportions.toPercents(parts).map { it.toDouble() }
-    }
-    val proportionsText = when (ratioFormat) {
-        RatioFormat.PARTS, RatioFormat.AMOUNT -> Proportions.formatParts(displayWeights)
-        RatioFormat.PERCENT -> displayWeights.joinToString(" / ") { "${it.toInt()}%" }
+        }
     }
     val componentLabels = when (ratioFormat) {
         RatioFormat.PARTS -> displayWeights.map { Proportions.formatPart(it) }
         RatioFormat.PERCENT -> displayWeights.map { "${it.toInt()}%" }
-        RatioFormat.AMOUNT -> {
-            val total = totalAmount.toDouble()
-            Amounts.amounts(displayWeights, total, Amounts.amountStep(total)).map(amountLabel)
-        }
+        RatioFormat.AMOUNT -> displayWeights.map(amountLabel)
     }
+    val proportionsText = componentLabels.joinToString(if (ratioFormat == RatioFormat.PARTS) " : " else " / ")
     val rounded = solver.evaluate(target, recipe, displayWeights)
     // Naive RGB mixing: average the paint colors (water counts as white) with the displayed
     // shares, so the user can see why screen colors do not mix like paint.
@@ -120,11 +118,7 @@ fun recipeUi(
         roundedResult = rounded.result,
         roundedDeltaE = rounded.deltaE,
         accuracy = accuracyOf(rounded.deltaE),
-        favoriteKey = favoriteKey(
-            targetArgb = target.toArgbInt(),
-            paintNames = recipe.components.map { it.paint?.name.orEmpty() },
-            weights = displayWeights,
-        ),
+        favoriteKey = recipe.favoriteKey(target.toArgbInt(), displayWeights),
         rgbResult = rgbResult,
         rgbDeltaE = rgbResult?.let { DeltaE.ciede2000(it.toLab(), target.toLab()) },
     )

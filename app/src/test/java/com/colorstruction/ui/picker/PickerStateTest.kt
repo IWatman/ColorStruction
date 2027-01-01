@@ -1,9 +1,13 @@
 package com.colorstruction.ui.picker
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.colorstruction.color.Hsv
 import com.colorstruction.color.Rgb
 import com.colorstruction.color.hsvToRgb
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val EPS = 1e-9
@@ -97,5 +101,62 @@ class PickerStateTest {
         val hsv = desaturated.toHsvKeepingHue(275.0)
         assertEquals(275.0, hsv.h, EPS)
         assertEquals(0.8, hsv.v, 1e-9)
+    }
+
+    @Test
+    fun `restoration preserves exact HSV including hidden hue and saturation at black`() {
+        val draft = PickerDraft(Hsv(275.125, 0.8362, 0.0))
+
+        assertEquals(draft, restoreDraft(draft))
+        assertEquals(Rgb.BLACK, restoreDraft(draft).confirmationColor())
+    }
+
+    @Test
+    fun `restoration preserves incomplete HEX and does not enable confirm`() {
+        val draft = PickerDraft(Hsv(137.625, 0.65, 0.82)).withHexInput("#a1")
+        val restored = restoreDraft(draft)
+
+        assertEquals(draft, restored)
+        assertEquals("#a1", restored.hexEdit)
+        assertFalse(restored.canConfirm)
+        assertNull(restored.confirmationColor())
+    }
+
+    @Test
+    fun `adding a fourth or fifth digit blocks confirming the previous three digit color`() {
+        val short = PickerDraft(Hsv(0.0, 0.0, 0.0)).withHexInput("#abc")
+        assertTrue(short.canConfirm)
+        assertEquals("#AABBCC", short.confirmationColor()?.toHex())
+
+        val four = short.withHexInput("#abcd")
+        val five = four.withHexInput("#abcde")
+        for (incomplete in listOf(four, five)) {
+            assertEquals(short.color, incomplete.color)
+            assertFalse(incomplete.canConfirm)
+            assertNull(incomplete.confirmationColor())
+        }
+
+        val six = five.withHexInput("#abcdef")
+        assertTrue(six.canConfirm)
+        assertEquals("#ABCDEF", six.confirmationColor()?.toHex())
+    }
+
+    @Test
+    fun `wheel and slider edits replace incomplete HEX`() {
+        val wheelValue = Hsv(210.0, 0.5, 0.8)
+        val invalid = PickerDraft(wheelValue).withHexInput("1234")
+        val wheel = invalid.withHsv(wheelValue)
+        val slider = invalid.withRgb(Rgb.WHITE)
+
+        assertNull(wheel.hexEdit)
+        assertEquals(hsvToRgb(wheelValue), wheel.confirmationColor())
+        assertNull(slider.hexEdit)
+        assertEquals(Rgb.WHITE, slider.confirmationColor())
+        assertEquals(210.0, slider.hsv.h, EPS)
+    }
+
+    private fun restoreDraft(draft: PickerDraft): PickerDraft = with(PickerDraftSaver) {
+        val saved = requireNotNull(SaverScope { it is Double || it is String }.save(draft))
+        requireNotNull(restore(saved))
     }
 }

@@ -1,15 +1,23 @@
 package com.colorstruction.ui.share
 
+import android.app.Application
+import android.graphics.BitmapFactory
+import android.net.Uri
 import com.colorstruction.color.Rgb
+import com.colorstruction.ui.SharedFileUriFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /** Tests for the off-screen recipe image renderer. Needs Robolectric for `android.graphics`. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RecipeImageTest {
 
@@ -62,5 +70,21 @@ class RecipeImageTest {
         val bitmap = renderRecipeImage(data(3).copy(result = blue), texts())
         val x = (RECIPE_IMAGE_WIDTH - RECIPE_IMAGE_PADDING - 100f).toInt()
         assertEquals(blue.toArgbInt(), bitmap.getPixel(x, swatchSampleY))
+    }
+
+    @Test
+    fun anotherShareDoesNotOverwriteTheFirstUri() {
+        val context = RuntimeEnvironment.getApplication()
+        val factory = SharedFileUriFactory { _, file -> Uri.fromFile(file) }
+        val original = renderRecipeImage(data(1), texts())
+        val changed = renderRecipeImage(data(1).copy(target = blue), texts())
+        val first = requireNotNull(writeSharedImage(context, original, factory))
+        val second = requireNotNull(writeSharedImage(context, changed, factory))
+
+        assertNotEquals(first, second)
+        val pixel = context.contentResolver.openInputStream(first)?.use { stream ->
+            BitmapFactory.decodeStream(stream).getPixel(targetSampleX, swatchSampleY)
+        }
+        assertEquals(target.toArgbInt(), pixel)
     }
 }

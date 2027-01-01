@@ -2,12 +2,21 @@ import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // Version comes from one place; `-PappVersion=0.0.9` overrides it (used to test updates).
-val appVersion: String = (findProperty("appVersion") as String?) ?: "1.4.0"
+val appVersion: String = (findProperty("appVersion") as String?) ?: "1.5.0"
 
-/** 0.1.0 -> 100, 1.2.3 -> 10203: newer versions always get a larger versionCode. */
+/** Preserve published codes; each of the lower two components occupies exactly two digits. */
 fun versionCodeOf(version: String): Int {
-    val (major, minor, patch) = version.split(".").map { it.takeWhile(Char::isDigit).toInt() }
-    return major * 10_000 + minor * 100 + patch
+    val parts = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)")
+        .matchEntire(version)
+    requireNotNull(parts) {
+        "appVersion must be major.minor.patch without leading zeroes or suffixes (minor/patch: 0..99): $version"
+    }
+    val (majorText, minor, patch) = parts.destructured
+    val major = majorText.toIntOrNull()
+    require(major != null && major <= 210_000) { "appVersion major component must be 0..210000: $version" }
+    val code = major * 10_000L + minor.toInt() * 100L + patch.toInt()
+    require(code in 1L..2_100_000_000L) { "appVersion must produce a versionCode in 1..2100000000: $version" }
+    return code.toInt()
 }
 
 // Release signing: keystore.properties outside the repo (path overridable via env, e.g. in CI).
@@ -110,6 +119,7 @@ kotlin {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.exifinterface)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)

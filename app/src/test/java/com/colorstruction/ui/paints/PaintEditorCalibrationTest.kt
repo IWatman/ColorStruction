@@ -126,6 +126,24 @@ class PaintEditorCalibrationTest {
     }
 
     @Test
+    fun changingInputsPreventsApplyingThePreviousFit() = runTest(dispatcher) {
+        val viewModel = viewModel()
+        advanceUntilIdle()
+        viewModel.setMeasured(Rgb(r = 0.95, g = 0.75, b = 0.75))
+        advanceUntilIdle()
+        assertNotNull(viewModel.calibration.value.result)
+        viewModel.setCalibrationOpen(true)
+
+        viewModel.setPartnerParts(7)
+        assertNull(viewModel.calibration.value.result)
+        viewModel.applyCalibration()
+        assertEquals(1.0, viewModel.uiState.value.tintingStrength, 0.0001)
+        assertTrue(viewModel.calibration.value.open)
+        advanceUntilIdle()
+        assertNotNull(viewModel.calibration.value.result)
+    }
+
+    @Test
     fun partsAreClampedToTheAllowedRange() = runTest(dispatcher) {
         val viewModel = viewModel()
         advanceUntilIdle()

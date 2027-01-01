@@ -1,16 +1,20 @@
 package com.colorstruction.ui.paints
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.colorstruction.R
+import com.colorstruction.data.PaletteFileException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,18 +44,21 @@ fun rememberPaletteTransfer(
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
-    var pendingJson by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var preparingSave by remember { mutableStateOf(false) }
 
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(JSON_MIME),
     ) { uri ->
-        val json = pendingJson
-        pendingJson = null
-        if (uri != null && json != null) {
-            scope.launch {
-                val saved = withContext(Dispatchers.IO) { writeText(appContext, uri, json) }
+        val file = pendingFile
+        pendingFile = null
+        scope.launch {
+            val saved = file != null && withContext(Dispatchers.IO) {
+                finishPaletteExport(appContext, file, uri)
+            }
+            if (uri != null) {
                 snackbarHostState.showSnackbar(
-                    appContext.getString(
+                    context.getString(
                         if (saved) R.string.palette_saved else R.string.palette_save_failed,
                     ),
                 )
@@ -64,27 +71,42 @@ fun rememberPaletteTransfer(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = withContext(Dispatchers.IO) { readTextOrNull(appContext, uri) }
-                if (text == null) {
-                    snackbarHostState.showSnackbar(
-                        appContext.getString(R.string.import_error_too_large),
+                when (val result = withContext(Dispatchers.IO) { readPaletteFile(appContext, uri) }) {
+                    is PaletteReadResult.Text -> viewModel.importPalette(result.value)
+                    PaletteReadResult.TooLarge -> snackbarHostState.showSnackbar(
+                        context.getString(R.string.import_error_too_large),
                     )
-                } else {
-                    viewModel.importPalette(text)
+                    PaletteReadResult.Unreadable -> snackbarHostState.showSnackbar(
+                        context.getString(R.string.import_error_read_failed),
+                    )
                 }
             }
         }
     }
 
+    suspend fun exportOrReportFailure(): Pair<String, String>? = try {
+        viewModel.exportActivePalette()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val message = if (e is PaletteFileException && e.reason == PaletteFileException.Reason.TOO_LARGE) {
+            R.string.palette_export_too_large
+        } else {
+            R.string.palette_save_failed
+        }
+        snackbarHostState.showSnackbar(context.getString(message))
+        null
+    }
+
     val share: () -> Unit = {
         scope.launch {
-            val exported = viewModel.exportActivePalette() ?: return@launch
+            val exported = exportOrReportFailure() ?: return@launch
             val uri = withContext(Dispatchers.IO) {
                 createSharedFileUri(appContext, exported.first, exported.second)
             }
             if (uri == null) {
                 snackbarHostState.showSnackbar(
-                    appContext.getString(R.string.palette_save_failed),
+                    context.getString(R.string.palette_save_failed),
                 )
             } else {
                 sharePalette(context, uri, exported.first.removeSuffix(FILE_SUFFIX))
@@ -93,16 +115,42 @@ fun rememberPaletteTransfer(
     }
 
     val saveToFile: () -> Unit = {
-        scope.launch {
-            val exported = viewModel.exportActivePalette() ?: return@launch
-            pendingJson = exported.second
-            saveLauncher.launch(exported.first)
+        if (!preparingSave && pendingFile == null) {
+            preparingSave = true
+            scope.launch {
+                try {
+                    val exported = exportOrReportFailure() ?: return@launch
+                    val file = withContext(Dispatchers.IO) { stagePaletteExport(appContext, exported.second) }
+                    if (file == null) {
+                        snackbarHostState.showSnackbar(context.getString(R.string.palette_save_failed))
+                        return@launch
+                    }
+                    pendingFile = file
+                    try {
+                        saveLauncher.launch(exported.first)
+                    } catch (_: ActivityNotFoundException) {
+                        pendingFile = null
+                        withContext(Dispatchers.IO) { finishPaletteExport(appContext, file, null) }
+                        snackbarHostState.showSnackbar(context.getString(R.string.palette_save_failed))
+                    }
+                } finally {
+                    preparingSave = false
+                }
+            }
         }
     }
 
     return PaletteTransferActions(
         share = share,
         saveToFile = saveToFile,
-        importFromFile = { importLauncher.launch(IMPORT_MIME_TYPES) },
+        importFromFile = {
+            try {
+                importLauncher.launch(IMPORT_MIME_TYPES)
+            } catch (_: ActivityNotFoundException) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.import_error_read_failed))
+                }
+            }
+        },
     )
 }

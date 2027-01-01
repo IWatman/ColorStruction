@@ -32,7 +32,8 @@ data class CalibrationInput(
 /**
  * Outcome of [Calibration.fit].
  *
- * @property strength fitted tinting strength, rounded to two decimals
+ * @property strength fitted tinting strength, rounded to two decimals, or the current strength
+ *   when fitting does not improve the prediction
  * @property deltaEBefore CIEDE2000 with [CalibrationInput.currentStrength]
  * @property deltaEAfter CIEDE2000 with [strength]
  * @property predictedBefore spectral mix with the current strength
@@ -69,6 +70,7 @@ object Calibration {
     private const val ROUND_FACTOR = 100.0
     private const val INV_PHI = 0.6180339887498949
     private const val LIMIT_EPS = 1e-9
+    private const val IMPROVEMENT_EPS = 1e-6
 
     /**
      * Fits the tinting strength of [CalibrationInput.paint].
@@ -85,24 +87,28 @@ object Calibration {
         fun cost(strength: Double): Double =
             DeltaE.ciede2000(predict(input, strength).toLab(), measuredLab)
 
-        val best = refine(input, ::cost)
-
+        val best = refine(::cost)
         val fitted = (round(best * ROUND_FACTOR) / ROUND_FACTOR).coerceIn(MIN_STRENGTH, MAX_STRENGTH)
         val predictedBefore = predict(input, input.currentStrength)
-        val predictedAfter = predict(input, fitted)
+        val deltaEBefore = DeltaE.ciede2000(predictedBefore.toLab(), measuredLab)
+        val predictedFit = predict(input, fitted)
+        val deltaEFit = DeltaE.ciede2000(predictedFit.toLab(), measuredLab)
+        // Equal spectra (or numerical noise in a flat fit) cannot identify a new strength.
+        val improved = deltaEFit < deltaEBefore - IMPROVEMENT_EPS
+        val strength = if (improved) fitted else input.currentStrength
 
         return CalibrationResult(
-            strength = fitted,
-            deltaEBefore = DeltaE.ciede2000(predictedBefore.toLab(), measuredLab),
-            deltaEAfter = DeltaE.ciede2000(predictedAfter.toLab(), measuredLab),
+            strength = strength,
+            deltaEBefore = deltaEBefore,
+            deltaEAfter = if (improved) deltaEFit else deltaEBefore,
             predictedBefore = predictedBefore,
-            predictedAfter = predictedAfter,
-            atLimit = fitted <= MIN_STRENGTH + LIMIT_EPS || fitted >= MAX_STRENGTH - LIMIT_EPS,
+            predictedAfter = if (improved) predictedFit else predictedBefore,
+            atLimit = strength <= MIN_STRENGTH + LIMIT_EPS || strength >= MAX_STRENGTH - LIMIT_EPS,
         )
     }
 
     /** Coarse log-space scan over the strength range, then golden-section refinement. */
-    private fun refine(input: CalibrationInput, cost: (Double) -> Double): Double {
+    private fun refine(cost: (Double) -> Double): Double {
         val logMin = ln(MIN_STRENGTH)
         val logMax = ln(MAX_STRENGTH)
         val step = (logMax - logMin) / (SCAN_POINTS - 1)

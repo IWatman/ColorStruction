@@ -19,6 +19,9 @@ internal class Candidate(
 /** Components with a smaller weight are dropped from a recipe. */
 private const val MIN_WEIGHT = 0.01
 
+/** A water-only optimum still needs a measurable speck of pigment to be a recipe. */
+private const val TRACE_PAINT_WEIGHT = 0.005
+
 /**
  * Enumerates every combination of [size] indices taken from `0 until n`, passing them to
  * [action] in ascending order.
@@ -75,8 +78,8 @@ internal val RECIPE_ORDER: Comparator<Recipe> = Comparator { first, second ->
 /**
  * Turns optimized [candidates] into the recipe list the solver returns.
  *
- * Components below [MIN_WEIGHT] are dropped (then the rest is renormalized and the color and ΔE
- * are recomputed), the best candidate per paint set is kept, and the list is ranked with
+ * Components below [MIN_WEIGHT] are normally dropped (except the last watercolor pigment).
+ * The rest is renormalized and the color and ΔE are recomputed, then the list is ranked with
  * [RECIPE_ORDER]. A recipe whose paints are a strict superset of an already returned recipe is
  * skipped, so the result stays diverse.
  */
@@ -109,7 +112,8 @@ internal fun rankRecipes(
 
 /**
  * Builds a recipe from optimized weights, dropping components below [MIN_WEIGHT], renormalizing
- * and recomputing the result color and ΔE. Returns `null` when nothing but water is left.
+ * and recomputing the result color and ΔE. For very dilute watercolors retain the largest paint
+ * share, using a trace of pigment when optimization reached the water-only limit.
  */
 private fun buildRecipe(
     candidate: Candidate,
@@ -132,8 +136,13 @@ private fun buildRecipe(
     } else {
         0.0
     }
-    // Water alone (no paint at all) is not a recipe.
-    if (keptPaints.isEmpty()) return null
+    if (keptPaints.isEmpty()) {
+        if (waterWeight <= 0.0) return null
+        val strongest = combo.indices.maxByOrNull { weights[it] } ?: return null
+        val trace = weights[strongest].takeIf { it > 0.0 } ?: TRACE_PAINT_WEIGHT
+        keptPaints.add(combo[strongest])
+        keptWeights.add(trace)
+    }
 
     val total = keptWeights.sum() + waterWeight
     val hasWater = waterWeight > 0.0

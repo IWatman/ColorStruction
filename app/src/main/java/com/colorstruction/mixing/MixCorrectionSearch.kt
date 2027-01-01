@@ -46,14 +46,22 @@ internal fun minimize1d(
     val count = points.coerceAtLeast(2)
     val logLo = ln(low)
     val step = (ln(high) - logLo) / (count - 1)
+    fun costAtLog(value: Double): Double = cost(exp(value).coerceIn(low, high))
 
     var bestIndex = 0
     var bestCost = Double.MAX_VALUE
+    var bestAmount = low
     for (index in 0 until count) {
-        val value = cost(exp(logLo + step * index))
+        val amount = when (index) {
+            0 -> low
+            count - 1 -> high
+            else -> exp(logLo + step * index).coerceIn(low, high)
+        }
+        val value = cost(amount)
         if (value < bestCost) {
             bestCost = value
             bestIndex = index
+            bestAmount = amount
         }
     }
 
@@ -63,36 +71,36 @@ internal fun minimize1d(
 
     var c = right - INV_PHI * (right - left)
     var d = left + INV_PHI * (right - left)
-    var costC = cost(exp(c))
-    var costD = cost(exp(d))
+    var costC = costAtLog(c)
+    var costD = costAtLog(d)
     while (exp(right) - exp(left) > SEARCH_TOLERANCE) {
         if (costC <= costD) {
             right = d
             d = c
             costD = costC
             c = right - INV_PHI * (right - left)
-            costC = cost(exp(c))
+            costC = costAtLog(c)
         } else {
             left = c
             c = d
             costC = costD
             d = left + INV_PHI * (right - left)
-            costD = cost(exp(d))
+            costD = costAtLog(d)
         }
     }
-    return exp(if (costC <= costD) c else d).coerceIn(SEARCH_MIN, SEARCH_MAX)
+    val refined = exp(if (costC <= costD) c else d).coerceIn(low, high)
+    return if (minOf(costC, costD) < bestCost) refined else bestAmount
 }
 
 /**
- * Minimizes `cost(a, b)` over `[SEARCH_MIN, SEARCH_MAX]^2`.
+ * Minimizes `cost(a, b)` with `a, b >= SEARCH_MIN` and `a + b <= SEARCH_MAX`.
  *
  * A [GRID_POINTS] x [GRID_POINTS] log-spaced grid (pairs with `a + b > SEARCH_MAX` are skipped)
  * finds a starting point; [REFINE_ROUNDS] rounds then alternate [minimize1d] on each coordinate
  * while the other is held fixed, with a bracket around the current best value that shrinks by
  * half (in log space) every round.
  *
- * @return the pair with the lowest cost found; scaled down proportionally when it still sums to
- *   more than [SEARCH_MAX].
+ * @return the best feasible pair found.
  */
 internal fun minimize2d(cost: (Double, Double) -> Double): Pair<Double, Double> {
     val logLo = ln(SEARCH_MIN)
@@ -101,33 +109,47 @@ internal fun minimize2d(cost: (Double, Double) -> Double): Pair<Double, Double> 
     var bestA = SEARCH_MIN
     var bestB = SEARCH_MIN
     var bestCost = Double.MAX_VALUE
-    for (i in 0 until GRID_POINTS) {
-        val a = exp(logLo + step * i)
-        for (j in 0 until GRID_POINTS) {
-            val b = exp(logLo + step * j)
-            val value = if (a + b > SEARCH_MAX) Double.POSITIVE_INFINITY else cost(a, b)
-            if (value < bestCost) {
-                bestCost = value
-                bestA = a
-                bestB = b
-            }
+    fun consider(a: Double, b: Double) {
+        val value = cost(a, b)
+        if (value < bestCost) {
+            bestCost = value
+            bestA = a
+            bestB = b
         }
+    }
+    for (i in 0 until GRID_POINTS) {
+        val a = exp(logLo + step * i).coerceAtLeast(SEARCH_MIN)
+        for (j in 0 until GRID_POINTS) {
+            val b = exp(logLo + step * j).coerceAtLeast(SEARCH_MIN)
+            if (a + b > SEARCH_MAX) continue
+            consider(a, b)
+        }
+    }
+    // Sample the budget edge too, since the rectangular log grid rarely lands on it.
+    for (i in 0 until GRID_POINTS - 1) {
+        val amount = exp(logLo + step * i).coerceAtLeast(SEARCH_MIN)
+        val other = SEARCH_MAX - amount
+        consider(amount, other)
+        consider(other, amount)
+    }
+    // On the edge, neither coordinate can grow alone; refine both together in that case.
+    if (bestA + bestB == SEARCH_MAX) {
+        val (lo, hi) = bracket(bestA, step)
+        val a = minimize1d(lo, minOf(hi, SEARCH_MAX - SEARCH_MIN), REFINE_POINTS) {
+            cost(it, SEARCH_MAX - it)
+        }
+        consider(a, SEARCH_MAX - a)
     }
 
     var halfWidth = step / 2.0
     repeat(REFINE_ROUNDS) {
         val (loA, hiA) = bracket(bestA, halfWidth)
-        bestA = minimize1d(loA, hiA, REFINE_POINTS) { a -> cost(a, bestB) }
+        val a = minimize1d(loA, minOf(hiA, SEARCH_MAX - bestB), REFINE_POINTS) { value -> cost(value, bestB) }
+        consider(a, bestB)
         val (loB, hiB) = bracket(bestB, halfWidth)
-        bestB = minimize1d(loB, hiB, REFINE_POINTS) { b -> cost(bestA, b) }
+        val b = minimize1d(loB, minOf(hiB, SEARCH_MAX - bestA), REFINE_POINTS) { value -> cost(bestA, value) }
+        consider(bestA, b)
         halfWidth /= 2.0
-    }
-
-    val total = bestA + bestB
-    if (total > SEARCH_MAX) {
-        val scale = SEARCH_MAX / total
-        bestA = (bestA * scale).coerceIn(SEARCH_MIN, SEARCH_MAX)
-        bestB = (bestB * scale).coerceIn(SEARCH_MIN, SEARCH_MAX)
     }
     return bestA to bestB
 }

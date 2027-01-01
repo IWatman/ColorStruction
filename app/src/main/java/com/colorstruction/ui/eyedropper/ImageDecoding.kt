@@ -5,10 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -67,8 +67,7 @@ private fun decodeWithImageDecoder(context: Context, uri: Uri, maxSide: Int): Bi
     }
 }
 
-@Suppress("DEPRECATION")
-private fun decodeWithBitmapFactory(context: Context, uri: Uri, maxSide: Int): Bitmap? {
+internal fun decodeWithBitmapFactory(context: Context, uri: Uri, maxSide: Int): Bitmap? {
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     runCatching {
@@ -84,29 +83,23 @@ private fun decodeWithBitmapFactory(context: Context, uri: Uri, maxSide: Int): B
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
     }.getOrNull() ?: return null
 
-    return rotateByExif(decoded, exifRotationDegrees(context, uri))
+    return runCatching {
+        val exif = resolver.openInputStream(uri)?.use { ExifInterface(it) }
+        if (exif == null) decoded else orientBitmap(decoded, exif)
+    }.getOrDefault(decoded)
 }
 
-/** EXIF orientation of [uri] as a clockwise rotation in degrees (0 if unknown). */
-private fun exifRotationDegrees(context: Context, uri: Uri): Int = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { input ->
-        val exif = ExifInterface(input)
-        when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270
-            else -> 0
-        }
-    } ?: 0
-}.getOrDefault(0)
-
-private fun rotateByExif(bitmap: Bitmap, degrees: Int): Bitmap {
-    if (degrees == 0) return bitmap
-    val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
-    return runCatching {
-        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            .also { if (it !== bitmap) bitmap.recycle() }
-    }.getOrDefault(bitmap)
+private fun orientBitmap(bitmap: Bitmap, exif: ExifInterface): Bitmap {
+    val degrees = exif.rotationDegrees
+    val flipped = exif.isFlipped
+    if (degrees == 0 && !flipped) return bitmap
+    val matrix = Matrix().apply {
+        // AndroidX describes the orientation as a horizontal flip, then a clockwise rotation.
+        if (flipped) setScale(-1f, 1f)
+        postRotate(degrees.toFloat())
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
+        .also { if (it !== bitmap) bitmap.recycle() }
 }
 
 /** Copies [bitmap] into an ARGB_8888 software bitmap so its pixels can be read. */

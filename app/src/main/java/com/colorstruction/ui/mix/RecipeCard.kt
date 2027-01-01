@@ -213,8 +213,10 @@ private fun ProportionBar(recipe: RecipeUi) {
     val total = weights.sum().let { if (it > 0.0) it else 1.0 }
     Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
         recipe.recipe.components.forEachIndexed { index, component ->
-            val share = (weights.getOrElse(index) { 0.0 } / total).toFloat().coerceAtLeast(0.002f)
-            Box(Modifier.weight(share).fillMaxHeight().background(swatchColor(component)))
+            val share = (weights.getOrElse(index) { 0.0 } / total).toFloat()
+            if (share > 0f) {
+                Box(Modifier.weight(share).fillMaxHeight().background(swatchColor(component)))
+            }
         }
     }
 }

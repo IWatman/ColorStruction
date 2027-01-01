@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -69,11 +70,11 @@ class FavoritesViewModelTest {
         val viewModel = observe(FavoritesViewModel(repository))
 
         val deleted = viewModel.uiState.value.favorites.first { it.id == 1L }
-        viewModel.delete(deleted)
+        val token = requireNotNull(viewModel.delete(deleted.id))
         advanceUntilIdle()
         assertEquals(listOf(2L), viewModel.uiState.value.favorites.map { it.id })
 
-        viewModel.undoDelete()
+        viewModel.undoDelete(token)
         advanceUntilIdle()
 
         val restored = viewModel.uiState.value.favorites
@@ -87,13 +88,18 @@ class FavoritesViewModelTest {
     }
 
     @Test
-    fun undoWithoutADeleteDoesNothing() = runTest(dispatcher) {
-        val repository = FakeFavoriteRepository(listOf(favorite(1L)))
+    fun undoOnlyRestoresTheFavoriteFromItsOwnNotification() = runTest(dispatcher) {
+        val first = favorite(1L)
+        val repository = FakeFavoriteRepository(listOf(first, favorite(2L)))
         val viewModel = observe(FavoritesViewModel(repository))
+        val token = requireNotNull(viewModel.delete(1L))
+        assertNull(viewModel.delete(1L))
+        requireNotNull(viewModel.delete(2L))
 
-        viewModel.undoDelete()
+        viewModel.undoDelete(token)
+        viewModel.undoDelete(token)
         advanceUntilIdle()
 
-        assertEquals(1, viewModel.uiState.value.favorites.size)
+        assertEquals(first.components, viewModel.uiState.value.favorites.single().components)
     }
 }

@@ -7,10 +7,12 @@ import com.colorstruction.data.FavoriteRepository
 import com.colorstruction.data.Paint
 import com.colorstruction.data.PaintRepository
 import com.colorstruction.data.Palette
+import com.colorstruction.data.PaletteFileData
 import com.colorstruction.data.RatioFormat
 import com.colorstruction.data.SettingsRepository
 import com.colorstruction.data.SettingsStore
 import com.colorstruction.data.ThemeMode
+import com.colorstruction.data.uniqueImportedPaletteName
 import com.colorstruction.mixing.PaletteType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +44,17 @@ internal class FakePaintRepository(
         val id = nextPaletteId++
         palettesState.value += Palette(id = id, name = name, type = type, createdAt = id)
         return id
+    }
+
+    override suspend fun importPalette(data: PaletteFileData): Palette {
+        val name = uniqueImportedPaletteName(data.name, palettesState.value.map { it.name })
+        val id = nextPaletteId++
+        val palette = Palette(id = id, name = name, type = data.type, createdAt = id)
+        paintsState.value += data.paints.mapIndexed { index, paint ->
+            Paint(nextPaintId++, id, paint.name, paint.color, paint.tintingStrength, paint.note, index)
+        }
+        palettesState.value += palette
+        return palette
     }
 
     override suspend fun renamePalette(id: Long, name: String) {

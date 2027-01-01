@@ -45,6 +45,7 @@ class MixViewModel(
 ) : ViewModel() {
 
     private val solvers = RecipeSolverCache()
+    private val savingFavoriteKeys = mutableSetOf<String>()
 
     /** The settings stream, re-emitted after every change. */
     private val appSettings: Flow<AppSettings> = settings.settings
@@ -151,11 +152,13 @@ class MixViewModel(
             } else {
                 flow {
                     emit(CorrectionUiState(mix, isComputing = true))
+                    val context = currentCoroutineContext()
                     val outcome = MixCorrection.correct(
                         current = mix,
                         target = target,
                         paints = palettePaints.paints.map { it.toSolverPaint() },
                         paletteType = palette.type,
+                        isCancelled = { !context.isActive },
                     )
                     emit(CorrectionUiState(mix, outcome = outcome))
                 }.flowOn(solverDispatcher)
@@ -163,7 +166,7 @@ class MixViewModel(
         }
         .stateIn(
             viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
             CorrectionUiState(_correctionMix.value),
         )
 
@@ -188,8 +191,16 @@ class MixViewModel(
         solved,
         recentColors,
         savedRecipeKeys,
-    ) { state, recents, keys ->
-        state.copy(recentColors = recents, savedRecipeKeys = keys)
+        _target,
+    ) { state, recents, keys, currentTarget ->
+        if (state.target == currentTarget) {
+            state.copy(recentColors = recents, savedRecipeKeys = keys)
+        } else {
+            state.copy(
+                target = currentTarget, recipes = emptyList(), isSolving = state.paintCount > 0,
+                recentColors = recents, savedRecipeKeys = keys,
+            )
+        }
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -224,9 +235,11 @@ class MixViewModel(
      * Saving the same recipe twice is a no-op.
      */
     fun saveFavorite(recipe: RecipeUi) {
-        if (recipe.favoriteKey in uiState.value.savedRecipeKeys) return
-        val target = _target.value
-        val paletteName = uiState.value.palette?.name.orEmpty()
+        val state = uiState.value
+        val target = state.target
+        if (target != _target.value || recipe !in state.recipes || recipe.favoriteKey in state.savedRecipeKeys) return
+        if (!savingFavoriteKeys.add(recipe.favoriteKey)) return
+        val paletteName = state.palette?.name.orEmpty()
         val total = recipe.displayWeights.sum().let { if (it > 0.0) it else 1.0 }
         val snapshot = recipe.recipe.copy(
             components = recipe.recipe.components.mapIndexed { index, component ->
@@ -234,8 +247,18 @@ class MixViewModel(
             },
             result = recipe.roundedResult,
             deltaE = recipe.roundedDeltaE,
-        ).toFavorite(target = target, paletteName = paletteName)
-        viewModelScope.launch { favoriteRepository.add(snapshot) }
+        ).toFavorite(target = target, paletteName = paletteName).copy(
+            totalAmountMl = state.totalAmount.takeIf { state.ratioFormat == RatioFormat.AMOUNT },
+        )
+        viewModelScope.launch {
+            try {
+                if (favoriteRepository.favorites().first().none { it.favoriteKey() == recipe.favoriteKey }) {
+                    favoriteRepository.add(snapshot)
+                }
+            } finally {
+                savingFavoriteKeys.remove(recipe.favoriteKey)
+            }
+        }
     }
 
     private fun solve(

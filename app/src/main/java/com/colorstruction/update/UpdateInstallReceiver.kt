@@ -8,7 +8,7 @@ import android.os.Build
 import com.colorstruction.ColorStructionApp
 
 /**
- * Receives the final status of the [PackageInstaller] session started by
+ * Receives status updates from the [PackageInstaller] session started by
  * [SystemApkInstaller] and forwards it to [UpdateManager], so the UI never keeps a stale
  * "installing" progress indicator.
  */
@@ -19,32 +19,27 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             ?.container
             ?.updateManager
             ?: return
-        manager.onInstallResult(toResult(context, intent))
+        val sessionId = intent.getIntExtra(EXTRA_SESSION_ID, -1)
+        val reportedId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+        if (sessionId < 0 || reportedId != sessionId) return
+        manager.onInstallResult(sessionId, toResult(intent)) {
+            val confirmation = confirmationIntent(intent)
+                ?: throw UpdateError.Install("no confirmation intent")
+            confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(confirmation)
+        }
     }
 
-    private fun toResult(context: Context, intent: Intent): InstallResult {
+    private fun toResult(intent: Intent): InstallResult {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         return when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> showConfirmation(context, intent)
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> InstallResult.AwaitingUserConfirmation
             PackageInstaller.STATUS_SUCCESS -> InstallResult.Installed
             PackageInstaller.STATUS_FAILURE_ABORTED -> InstallResult.Cancelled
             else -> InstallResult.Failed(
                 intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?: describe(status),
             )
-        }
-    }
-
-    /** The system asks us to show its install dialog; the session stays open until it closes. */
-    private fun showConfirmation(context: Context, intent: Intent): InstallResult {
-        val confirmation = confirmationIntent(intent)
-            ?: return InstallResult.Failed("no confirmation intent")
-        return try {
-            confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(confirmation)
-            InstallResult.AwaitingUserConfirmation
-        } catch (e: Exception) {
-            InstallResult.Failed(e.message ?: "cannot show the install dialog")
         }
     }
 

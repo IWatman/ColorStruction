@@ -4,6 +4,8 @@
 
     <string name="nav_mix">Mix</string>
     <string name="nav_paints">My paints</string>
+    <string name="nav_mix_short">@string/nav_mix</string>
+    <string name="nav_paints_short">Paints</string>
     <string name="nav_favorites">Favorites</string>
     <string name="nav_settings">Settings</string>
 
@@ -139,6 +141,7 @@
     <string name="add_paint">Add paint</string>
     <string name="delete_paint">Delete paint</string>
     <string name="paint_deleted">%1$s deleted</string>
+    <string name="paint_undo_failed">Couldn’t restore the paint because its palette no longer exists</string>
     <string name="undo">Undo</string>
     <string name="no_paints">This palette has no paints yet. Tap + to add one.</string>
     <string name="move_up">Move up</string>
@@ -155,7 +158,10 @@
     <string name="import_error_not_palette">This file isn\'t a ColorStruction palette</string>
     <string name="import_error_newer_version">This palette was made by a newer version of the app — update ColorStruction</string>
     <string name="import_error_damaged">The palette file is damaged</string>
+    <string name="import_error_storage">Couldn’t save the imported palette</string>
     <string name="import_error_too_large">The palette file is too large</string>
+    <string name="import_error_read_failed">Couldn’t read the palette file</string>
+    <string name="palette_export_too_large">This palette exceeds the palette file limits and can’t be exported</string>
 
     <string name="new_paint">New paint</string>
     <string name="edit_paint">Edit paint</string>
@@ -178,4 +184,35 @@
     <string name="apply">Apply</string>
     <string name="pick_swatch_color">Pick color</string>
     <string name="save">Save</string>
+    <string name="scheme_title">Color schemes</string>
+    <string name="scheme_save">Save scheme to favorites</string>
+    <string name="scheme_saved">Scheme added to favorites</string>
+    <string name="scheme_save_failed">Could not save scheme</string>
+    <string name="scheme_more">More scheme actions</string>
+    <string name="scheme_delete">Remove scheme from favorites</string>
+    <string name="scheme_deleted">Scheme removed</string>
+    <string name="scheme_delete_failed">Could not remove scheme</string>
+    <string name="no_favorite_schemes">No saved schemes yet. Tap ☆ on the Color schemes screen to save a scheme.</string>
+    <string name="scheme_mono">Mono</string>
+    <string name="scheme_complement">Contrast</string>
+    <string name="scheme_triad">Triad</string>
+    <string name="scheme_tetrad">Tetrad</string>
+    <string name="scheme_analogous">Analogous</string>
+    <string name="scheme_accented">Accented</string>
+    <string name="scheme_wheel">Drag the main marker to change hue or a side marker to change the angle</string>
+    <string name="scheme_tune">Fine-tune colors</string>
+    <string name="scheme_reset">Reset scheme</string>
+    <string name="scheme_invert">Rotate by 180°</string>
+    <string name="scheme_copy_all">Copy all HEX codes</string>
+    <string name="scheme_copy">Copy HEX code</string>
+    <string name="scheme_mix">Find recipes</string>
+    <string name="scheme_select">Choose a shade</string>
+    <string name="scheme_neutral">To see different hues, tap the center of the wheel and increase saturation and brightness.</string>
+    <string name="scheme_hue">Hue</string>
+    <string name="scheme_angle">Angle</string>
+    <string name="scheme_decrease">Decrease %1$s</string>
+    <string name="scheme_increase">Increase %1$s</string>
+    <string name="scheme_saturation">Saturation</string>
+    <string name="scheme_brightness">Brightness</string>
+    <string name="scheme_contrast">Shade contrast</string>
 </resources>

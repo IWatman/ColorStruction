@@ -1,5 +1,6 @@
 package com.colorstruction.ui.paints
 
+import android.app.Application
 import com.colorstruction.color.Rgb
 import com.colorstruction.data.AppSettings
 import com.colorstruction.data.Paint
@@ -27,10 +28,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Tests for the palette export / import of [PaintsViewModel]. Needs Robolectric for `org.json`. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class PaintsTransferTest {
 
     private val dispatcher = StandardTestDispatcher()
@@ -130,9 +133,20 @@ class PaintsTransferTest {
 
     @Test
     fun exportWithoutActivePaletteReturnsNull() = runTest(dispatcher) {
-        val repository = FakePaintRepository(palettes = listOf(opaquePalette))
+        val repository = FakePaintRepository()
         val viewModel = viewModel(repository, FakeSettingsStore(AppSettings(activePaletteId = null)))
 
         assertNull(viewModel.exportActivePalette())
+    }
+
+    @Test
+    fun exportUsesTheSameFallbackPaletteAsTheScreen() = runTest(dispatcher) {
+        val repository = FakePaintRepository(palettes = listOf(opaquePalette))
+        val viewModel = viewModel(repository, FakeSettingsStore(AppSettings(activePaletteId = 999L)))
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(1L, viewModel.uiState.value.activePalette?.id)
+        assertEquals("Opaque.colorstruction.json", viewModel.exportActivePalette()?.first)
     }
 }

@@ -1,10 +1,13 @@
 package com.colorstruction.data
 
+import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.colorstruction.color.Rgb
 import com.colorstruction.mixing.PaletteType
 import com.colorstruction.mixing.StarterPalettes
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -15,9 +18,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** JVM tests for [RoomPaintRepository] against an in-memory Room database. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class PaintRepositoryTest {
 
     private lateinit var database: ColorStructionDatabase
@@ -163,5 +168,46 @@ class PaintRepositoryTest {
         assertEquals(existingId, id)
         assertEquals(1, repository.getPalettes().size)
         assertNotEquals(RoomPaintRepository.STARTER_PALETTE_NAME, repository.getPalettes().single().name)
+    }
+
+    @Test
+    fun failedPaintInsertRollsBackNewPaletteAndReportsStorageFailure() = runBlocking {
+        val existingId = paletteWithPaints("kept")
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER fail_palette_import BEFORE INSERT ON paint
+            WHEN NEW.name = 'fail' BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+            """.trimIndent(),
+        )
+        val data = PaletteFileData(
+            "Test", PaletteType.WATERCOLOR, listOf(PaintFileData("first", Rgb.WHITE), PaintFileData("fail", Rgb.BLACK)),
+        )
+        val transfer = PaletteTransfer(repository)
+
+        assertEquals(
+            PaletteImportResult.Failure(PaletteFileException.Reason.STORAGE),
+            transfer.import(PaletteFileCodec.encode(data)),
+        )
+        assertEquals(listOf(existingId), repository.getPalettes().map(Palette::id))
+        assertEquals(listOf("kept"), repository.getPaints(existingId).map(Paint::name))
+        database.openHelper.readableDatabase.query("SELECT COUNT(*) FROM paint").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(1, it.getInt(0))
+        }
+    }
+
+    @Test
+    fun concurrentImportsAllocateDifferentNamesAndPreserveOrder() = runBlocking {
+        val data = PaletteFileData(
+            "Test", PaletteType.WATERCOLOR, listOf(PaintFileData("z", Rgb.WHITE), PaintFileData("a", Rgb.BLACK)),
+        )
+        val results = List(3) { async { repository.importPalette(data) } }.awaitAll()
+
+        assertEquals(setOf("Test", "Test (2)", "Test (3)"), results.map(Palette::name).toSet())
+        results.forEach { palette ->
+            val paints = repository.getPaints(palette.id)
+            assertEquals(listOf("z", "a"), paints.map(Paint::name))
+            assertEquals(listOf(0, 1), paints.map(Paint::sortOrder))
+        }
     }
 }

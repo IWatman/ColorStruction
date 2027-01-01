@@ -5,19 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.core.content.FileProvider
 import com.colorstruction.color.Rgb
+import com.colorstruction.ui.SharedFileUriFactory
+import com.colorstruction.ui.fileProviderUriFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** Cache directory holding images that are handed to the share sheet. */
 private const val SHARED_IMAGE_DIR = "shared_images"
 
-/** Name of the shared recipe image; a single reuse-and-overwrite file is enough. */
-private const val SHARED_IMAGE_NAME = "recipe.png"
-
-private const val FILE_PROVIDER_AUTHORITY_SUFFIX = ".fileprovider"
 private const val PNG_MIME = "image/png"
 
 /** Colour of the virtual water component: a light blue-gray. */
@@ -43,10 +41,21 @@ suspend fun shareRecipeImage(context: Context, bitmap: Bitmap, chooserTitle: Str
     }
 }
 
-/** Overwrites `cacheDir/shared_images/recipe.png` with [bitmap] and returns its content uri. */
-private fun writeSharedImage(context: Context, bitmap: Bitmap): Uri? = runCatching {
+/** Creates an independent file so a later share cannot change an earlier attachment. */
+internal fun writeSharedImage(
+    context: Context,
+    bitmap: Bitmap,
+    uriFactory: SharedFileUriFactory = fileProviderUriFactory,
+): Uri? = runCatching {
     val dir = File(context.cacheDir, SHARED_IMAGE_DIR).apply { mkdirs() }
-    val file = File(dir, SHARED_IMAGE_NAME)
-    file.outputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, output) }
-    FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_AUTHORITY_SUFFIX, file)
+    val file = File.createTempFile("recipe-", ".png", dir)
+    try {
+        file.outputStream().use { output ->
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw IOException("PNG encoding failed")
+        }
+        uriFactory.create(context, file)
+    } catch (e: Exception) {
+        file.delete()
+        throw e
+    }
 }.getOrNull()

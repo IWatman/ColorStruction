@@ -41,20 +41,32 @@ class FakeDownloader(private val apk: File) : ApkDownloader {
 class FakeInstaller : ApkInstaller {
 
     var permissionGranted: Boolean = true
-    var sessionActive: Boolean = true
+    var sessionExists: Boolean = true
     var startFailure: Throwable? = null
+    var onPrepare: suspend (Int) -> Unit = {}
+    var onCommit: suspend (Int) -> Unit = {}
+    val abandonedSessions = mutableListOf<Int>()
     var starts: Int = 0
         private set
+    private var nextSessionId = SESSION_ID
 
     override fun hasInstallPermission(): Boolean = permissionGranted
 
-    override fun isSessionActive(sessionId: Int): Boolean = sessionActive
+    override fun sessionExists(sessionId: Int): Boolean = sessionExists
 
-    override suspend fun startInstall(file: File): InstallStart {
+    override suspend fun abandonSession(sessionId: Int) {
+        abandonedSessions += sessionId
+    }
+
+    override suspend fun startInstall(file: File, beforeCommit: (Int) -> Unit): InstallStart {
         starts++
         if (!permissionGranted) return InstallStart.NeedsPermission
         startFailure?.let { throw it }
-        return InstallStart.Started(SESSION_ID)
+        val sessionId = nextSessionId++
+        onPrepare(sessionId)
+        beforeCommit(sessionId)
+        onCommit(sessionId)
+        return InstallStart.Committed
     }
 
     companion object {

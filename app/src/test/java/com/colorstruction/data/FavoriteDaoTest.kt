@@ -1,7 +1,11 @@
 package com.colorstruction.data
 
+import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.colorstruction.color.Harmony
+import com.colorstruction.color.Rgb
+import com.colorstruction.color.SchemeDraft
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -11,9 +15,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** JVM tests for [FavoriteDao] against an in-memory Room database. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class FavoriteDaoTest {
 
     private lateinit var database: ColorStructionDatabase
@@ -54,6 +60,36 @@ class FavoriteDaoTest {
         isWater = isWater,
         weight = weight,
     )
+
+    @Test
+    fun savedSchemesKeepExactSettingsAndSelectionWithoutDuplicateRows() = runBlocking {
+        val dao = database.favoriteSchemeDao()
+        val draft = SchemeDraft.from(requireNotNull(Rgb.parseHex("#FF2800"))).copy(
+            harmony = Harmony.ACCENTED, angle = 39, contrast = 0.72,
+            saturation = 0.84, brightness = 0.62, row = 3, shade = 4,
+        )
+        val original = draft.toFavoriteScheme(11)
+        dao.insert(original)
+        assertEquals(-1L, dao.insert(draft.copy(row = 1, shade = 0).toFavoriteScheme(12)))
+        val another = draft.copy(angle = 40).toFavoriteScheme(13)
+        dao.insert(another)
+        val stored = dao.observeAll().first()
+        assertEquals(listOf(another, original), stored)
+        assertEquals(draft, stored.last().toDraft())
+        assertEquals(draft.palette(), stored.last().toDraft().palette())
+        assertEquals(1, dao.delete(original.schemeKey))
+        assertEquals(0, dao.delete(original.schemeKey))
+        assertEquals(listOf(another), dao.observeAll().first())
+        dao.insert(original)
+        assertEquals(stored, dao.observeAll().first())
+    }
+
+    @Test
+    fun hiddenAngleDoesNotCreateDuplicateMonochromeFavorites() {
+        val mono = SchemeDraft.from(Rgb.WHITE).withHarmony(Harmony.MONO)
+        assertEquals(mono.favoriteKey(), mono.copy(angle = 60).favoriteKey())
+        assertEquals(mono.favoriteKey(), mono.copy(hue = 360.0).favoriteKey())
+    }
 
     @Test
     fun insertsFavoriteWithComponents() = runBlocking {

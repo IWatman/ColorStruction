@@ -50,33 +50,18 @@ fun EyedropperScreen(
     }
 
     val radius = SAMPLE_RADII[sizeIndex.coerceIn(SAMPLE_RADII.indices)]
+    val pixels = image.pixels
+    val sampleX = viewport.crosshairX.roundToInt()
+    val sampleY = viewport.crosshairY.roundToInt()
     // The raw sample is what "this is white" stores; the balanced one is what gets picked.
-    val raw = remember(image.pixels, viewport.crosshairX, viewport.crosshairY, radius) {
-        image.pixels?.let {
-            averageColor(
-                pixels = it.pixels,
-                width = it.width,
-                height = it.height,
-                cx = viewport.crosshairX.roundToInt(),
-                cy = viewport.crosshairY.roundToInt(),
-                radius = radius,
-            )
-        }
+    val raw = remember(pixels, sampleX, sampleY, radius) {
+        pixels?.let { averageColor(it.pixels, it.width, it.height, sampleX, sampleY, radius) }
     }
-    val sampled = remember(raw, gains) {
-        val pixels = image.pixels
-        if (gains == null || pixels == null) {
+    val sampled = remember(pixels, sampleX, sampleY, radius, gains) {
+        if (raw == null || gains == null || pixels == null) {
             raw
         } else {
-            averageColor(
-                pixels = pixels.pixels,
-                width = pixels.width,
-                height = pixels.height,
-                cx = viewport.crosshairX.roundToInt(),
-                cy = viewport.crosshairY.roundToInt(),
-                radius = radius,
-                gains = gains,
-            )
+            averageColor(pixels.pixels, pixels.width, pixels.height, sampleX, sampleY, radius, gains)
         }
     }
 
@@ -91,7 +76,7 @@ fun EyedropperScreen(
             )
         },
         bottomBar = {
-            if (sampled != null) {
+            if (pixels != null) {
                 EyedropperBottomBar(
                     argb = sampled,
                     selectedIndex = sizeIndex,

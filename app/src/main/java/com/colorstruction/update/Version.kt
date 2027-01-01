@@ -1,10 +1,8 @@
 package com.colorstruction.update
 
 /**
- * A semantic version `major.minor.patch`.
- *
- * A leading `v` and any pre-release / build suffix (`-beta`, `-rc1`, `+4`) are ignored, so that
- * GitHub tags (`v0.1.0`) and `BuildConfig.VERSION_NAME` (`0.1.0`) can be compared directly.
+ * An Android release version `major.minor.patch`, ordered like its published versionCode.
+ * The legacy encoding reserves two digits each for minor and patch.
  */
 data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
 
@@ -17,23 +15,20 @@ data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<
     override fun toString(): String = "$major.$minor.$patch"
 
     companion object {
+        // Keep in sync with app/build.gradle.kts; only this parser also accepts the tag prefix.
+        private val FORMAT = Regex("v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)")
+
         /**
-         * Parses [raw] (`"v0.1.0"`, `"0.1.0"`, `"0.1.0-beta"`, `"1.2"`).
-         *
-         * @return the version, or `null` when [raw] does not start with a number.
+         * Parses a GitHub tag (`"v0.1.0"`) or the installed version name (`"0.1.0"`).
+         * Rejects versions that the release build cannot assign a valid monotonic versionCode.
          */
         fun parse(raw: String): Version? {
-            var text = raw.trim()
-            if (text.startsWith("v", ignoreCase = true)) text = text.substring(1)
-            val numeric = text.substringBefore('-').substringBefore('+').trim()
-            if (numeric.isEmpty()) return null
-            val numbers = IntArray(3)
-            numeric.split('.').forEachIndexed { index, part ->
-                if (part.isEmpty()) return@forEachIndexed
-                val number = part.toIntOrNull() ?: return null
-                if (index < numbers.size) numbers[index] = number
-            }
-            return Version(numbers[0], numbers[1], numbers[2])
+            val (majorText, minorText, patchText) = FORMAT.matchEntire(raw)?.destructured ?: return null
+            val major = majorText.toIntOrNull() ?: return null
+            val minor = minorText.toInt()
+            val patch = patchText.toInt()
+            val code = major * 10_000L + minor * 100L + patch
+            return if (code in 1L..2_100_000_000L) Version(major, minor, patch) else null
         }
     }
 }

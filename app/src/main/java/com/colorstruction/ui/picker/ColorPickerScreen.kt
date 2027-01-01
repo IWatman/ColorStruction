@@ -31,7 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import com.colorstruction.R
 import com.colorstruction.color.Hsv
 import com.colorstruction.color.Rgb
-import com.colorstruction.color.hsvToRgb
 
 private val MAX_WHEEL_WIDTH = 360.dp
 
@@ -54,8 +53,8 @@ private fun Rgb.toComposeColor(): Color = Color(toArgbInt())
 /**
  * Full screen color picker.
  *
- * The wheel, the hex field and the RGB sliders all edit one hoisted [Hsv] state; the hue is
- * kept in that state so it survives saturation or value becoming zero.
+ * The wheel, the HEX field and the RGB sliders edit one saveable draft. It retains the hue
+ * even when saturation or value becomes zero, and incomplete HEX text blocks confirmation.
  *
  * @param initialColor color shown when the screen opens
  * @param onConfirm invoked with the edited color when the check action is used
@@ -68,9 +67,15 @@ fun ColorPickerScreen(
     onConfirm: (Rgb) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var hsv by remember(initialColor) { mutableStateOf(initialColor.toHsvKeepingHue(0.0)) }
-    val color = remember(hsv) { hsvToRgb(hsv) }
-    val onColorChange: (Rgb) -> Unit = { hsv = it.toHsvKeepingHue(hsv.h) }
+    var draft by rememberSaveable(initialColor, stateSaver = PickerDraftSaver) {
+        mutableStateOf(PickerDraft(initialColor.toHsvKeepingHue(0.0)))
+    }
+    val color = draft.color
+    val hexText = draft.hexEdit ?: color.toHex()
+    val canConfirm = draft.canConfirm
+    val onHsvChange: (Hsv) -> Unit = { draft = draft.withHsv(it) }
+    val onColorChange: (Rgb) -> Unit = { draft = draft.withRgb(it) }
+    val onHexChange: (String) -> Unit = { draft = draft.withHexInput(it) }
 
     // The root Scaffold already pads for system bars; don't apply the insets twice.
     Scaffold(
@@ -88,7 +93,10 @@ fun ColorPickerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { onConfirm(color) }) {
+                    IconButton(
+                        enabled = canConfirm,
+                        onClick = { draft.confirmationColor()?.let(onConfirm) },
+                    ) {
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = stringResource(R.string.confirm),
@@ -117,12 +125,26 @@ fun ColorPickerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        WheelSection(hsv, { hsv = it }, Modifier.weight(1f))
-                        ControlsSection(color, onColorChange, Modifier.weight(1f))
+                        WheelSection(draft.hsv, onHsvChange, Modifier.weight(1f))
+                        ControlsSection(
+                            color = color,
+                            onColorChange = onColorChange,
+                            hexText = hexText,
+                            onHexChange = onHexChange,
+                            hexError = !canConfirm,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 } else {
-                    WheelSection(hsv, { hsv = it }, Modifier.fillMaxWidth())
-                    ControlsSection(color, onColorChange, Modifier.fillMaxWidth())
+                    WheelSection(draft.hsv, onHsvChange, Modifier.fillMaxWidth())
+                    ControlsSection(
+                        color = color,
+                        onColorChange = onColorChange,
+                        hexText = hexText,
+                        onHexChange = onHexChange,
+                        hexError = !canConfirm,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
@@ -188,13 +210,16 @@ private fun WheelSection(hsv: Hsv, onHsvChange: (Hsv) -> Unit, modifier: Modifie
 private fun ControlsSection(
     color: Rgb,
     onColorChange: (Rgb) -> Unit,
+    hexText: String,
+    onHexChange: (String) -> Unit,
+    hexError: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        HexField(color = color, onColorChange = onColorChange)
+        HexField(value = hexText, onValueChange = onHexChange, isError = hexError)
         RgbSliders(color = color, onColorChange = onColorChange)
     }
 }

@@ -136,6 +136,17 @@ class ProportionsRoundingTest {
     }
 
     @Test
+    fun retainsAnAccurateHalfPartWhenDoublingExceedsTheCap() {
+        val weights = listOf(21.0 / 22.0, 1.0 / 22.0)
+        val expected = listOf(10.5, 0.5)
+
+        assertTrue(expected in Proportions.partsCandidates(weights))
+        assertEquals(expected, Proportions.toParts(weights))
+        assertEquals(expected, Proportions.exactParts(weights))
+        assertEquals(listOf(0.5, 0.5), Proportions.exactParts(listOf(1.0, 1.0), maxTotal = 1))
+    }
+
+    @Test
     fun exactPartsFallsBackForArbitraryWeights() {
         val weights = listOf(0.613, 0.387)
         assertEquals(Proportions.toParts(weights), Proportions.exactParts(weights))

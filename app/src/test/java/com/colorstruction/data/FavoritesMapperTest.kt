@@ -36,6 +36,7 @@ class FavoritesMapperTest {
 
         assertEquals(0L, favorite.id)
         assertEquals(target, favorite.target)
+        assertEquals(watercolorRecipe.result, favorite.result)
         assertEquals("Watercolor", favorite.paletteName)
         assertEquals(1.25, favorite.deltaE, 0.0)
         assertEquals(1234L, favorite.createdAt)
@@ -55,7 +56,7 @@ class FavoritesMapperTest {
 
     @Test
     fun favoriteRoundTripsThroughEntities() {
-        val favorite = watercolorRecipe.toFavorite(target, "Watercolor", clock = { 1234L })
+        val favorite = watercolorRecipe.toFavorite(target, "Watercolor", clock = { 1234L }).copy(totalAmountMl = 50)
 
         val stored = FavoriteWithComponents(
             favorite = favorite.toEntity(),

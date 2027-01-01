@@ -1,5 +1,6 @@
 package com.colorstruction.data
 
+import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.colorstruction.color.Rgb
@@ -12,9 +13,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** JVM tests for [RoomFavoriteRepository] against an in-memory Room database. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class FavoriteRepositoryTest {
 
     private lateinit var database: ColorStructionDatabase

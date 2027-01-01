@@ -163,6 +163,25 @@ class RecipeSolverTest {
     }
 
     @Test
+    fun veryPaleWatercolorKeepsAtLeastOnePaint() {
+        val paints = palette(includeWhite = false)
+        val blue = paintNamed(paints, "Ultramarine Blue")
+        val solver = RecipeSolver(listOf(blue), PaletteType.WATERCOLOR)
+        val nearWhite = Spectral.mix(listOf(blue.color to 0.00625, Rgb.WHITE to 0.99375))
+
+        for (target in listOf(nearWhite, Rgb.WHITE)) {
+            val pale = solver.solve(target, maxComponents = 1).single()
+
+            assertEquals(blue.id, pale.components.first().paint?.id)
+            assertTrue(pale.paintWeight in 0.0..0.01 && pale.paintWeight > 0.0)
+            assertTrue(pale.components.last().isWater)
+            // A pure-white target has no pigment in the optimum; the deliberate trace share
+            // costs about 0.5 ΔE, which is still invisible.
+            assertTrue("ΔE was ${pale.deltaE}", pale.deltaE < 1.0)
+        }
+    }
+
+    @Test
     fun opaqueModeNeverContainsWater() {
         val paints = palette()
         val targets = listOf("#F0E8D0", "#2B2B33", "#4C7A9E").map { Rgb.parseHex(it)!! }
@@ -220,6 +239,38 @@ class RecipeSolverTest {
 
         assertTrue("cancelled search took $elapsedMs ms", elapsedMs < 2000)
         assertTrue(recipes.size <= 5)
+    }
+
+    @Test
+    fun beamOptimizesAFourPaintSetOnlyOnce() {
+        val red = Rgb.parseHex("#A92A28")!!
+        val target = Rgb.parseHex("#1846CA")!!
+        val solver = RecipeSolver(List(4) { SolverPaint(it.toLong(), "Red $it", red) }, PaletteType.OPAQUE)
+        var combinations = 0
+
+        solver.solve(target, maxComponents = 5, isCancelled = { combinations++; false })
+
+        // Four singles, six pairs, four triples and a single quadruple from all four parents.
+        assertEquals(15, combinations)
+    }
+
+    @Test
+    fun largePaletteScreensABoundedNumberOfExtensionsAndFindsAKnownMix() {
+        val blue = paint(501, "Blue", "#15218F")
+        val yellow = paint(502, "Yellow", "#F4CE17")
+        val grays = List(498) { index ->
+            val value = (index + 1) / 500.0
+            SolverPaint(index.toLong(), "Gray $index", Rgb(value, value, value))
+        }
+        val solver = RecipeSolver(grays + blue + yellow, PaletteType.OPAQUE)
+        val target = Spectral.mix(listOf(blue.color to 0.7, yellow.color to 0.3))
+        var combinations = 0
+
+        val recipes = solver.solve(target, maxComponents = 3, isCancelled = { combinations++; false })
+
+        assertTrue("evaluated $combinations combinations", combinations in 501..21_000)
+        assertEquals(listOf(blue.id, yellow.id), recipes.first().paintIds())
+        assertTrue("ΔE was ${recipes.first().deltaE}", recipes.first().deltaE < 0.5)
     }
 
     @Test

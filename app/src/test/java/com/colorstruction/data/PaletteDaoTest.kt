@@ -1,5 +1,6 @@
 package com.colorstruction.data
 
+import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
@@ -11,9 +12,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** JVM tests for [PaletteDao] against an in-memory Room database. */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class PaletteDaoTest {
 
     private lateinit var database: ColorStructionDatabase

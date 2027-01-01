@@ -6,7 +6,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.colorstruction.R
 import com.colorstruction.data.FavoriteRecipe
-import com.colorstruction.mixing.Proportions
 import com.colorstruction.ui.share.RecipeImageData
 import com.colorstruction.ui.share.RecipeImageTexts
 import com.colorstruction.ui.share.WATER_SWATCH
@@ -19,10 +18,10 @@ import kotlinx.coroutines.withContext
 /**
  * Share action of a saved [favorite]: renders its recipe image as a PNG and opens the share sheet.
  *
- * @param parts exact parts of the components, used for the labels and the proportion bar.
+ * @param labels the same shares or doses shown in the favorite card.
  */
 @Composable
-internal fun rememberFavoriteShare(favorite: FavoriteRecipe, parts: List<Double>): () -> Unit {
+internal fun rememberFavoriteShare(favorite: FavoriteRecipe, labels: List<String>): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val chooserTitle = stringResource(R.string.share_recipe_chooser)
@@ -30,17 +29,17 @@ internal fun rememberFavoriteShare(favorite: FavoriteRecipe, parts: List<Double>
     val paletteName = favorite.paletteName
     val data = RecipeImageData(
         target = favorite.target,
-        result = null,
+        result = favorite.result,
         components = favorite.components.mapIndexed { index, component ->
             Triple(
                 if (component.isWater) waterName else component.paintName,
                 if (component.isWater) WATER_SWATCH else component.color,
-                Proportions.formatPart(parts.getOrElse(index) { 0.0 }),
+                labels.getOrElse(index) { "" },
             )
         },
         deltaE = favorite.deltaE,
         paletteName = paletteName,
-        shares = parts,
+        shares = favorite.components.map { it.weight },
     )
     val texts = RecipeImageTexts(
         title = stringResource(R.string.recipe_image_title),

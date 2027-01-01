@@ -1,5 +1,6 @@
 package com.colorstruction.ui.paints
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -12,12 +13,12 @@ import com.colorstruction.data.PaintRepository
 import com.colorstruction.data.Palette
 import com.colorstruction.data.PaletteFileCodec
 import com.colorstruction.data.PaletteFileException
+import com.colorstruction.data.PaletteImportResult
 import com.colorstruction.data.PaletteTransfer
 import com.colorstruction.data.SettingsStore
 import com.colorstruction.data.resolveActivePalette
 import com.colorstruction.data.suggestedFileName
 import com.colorstruction.mixing.PaletteType
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,6 +34,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Snapshot of the "My paints" screen. */
@@ -60,14 +63,11 @@ class PaintsViewModel(
     private val transferDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
-    private data class DeletedPaint(val paint: Paint, val order: List<Long>)
-
-    private sealed interface ImportOutcome {
-        data class Success(val id: Long, val name: String, val paintCount: Int) : ImportOutcome
-        data class Failure(val reason: PaletteFileException.Reason) : ImportOutcome
+    class DeletedPaint internal constructor(internal val paint: Paint) {
+        internal var consumed = false
     }
 
-    private var lastDeleted: DeletedPaint? = null
+    private val deletions = Mutex()
 
     private val eventChannel = Channel<PaintsEvent>(Channel.BUFFERED)
 
@@ -119,32 +119,34 @@ class PaintsViewModel(
     /** Deletes the palette [id] with all its paints, falling back to another palette. */
     fun deletePalette(id: Long) {
         viewModelScope.launch {
-            val wasActive = uiState.value.activePalette?.id == id
-            paintRepository.deletePalette(id)
-            if (wasActive) {
-                settingsRepository.setActivePalette(paintRepository.getPalettes().firstOrNull()?.id)
+            deletions.withLock {
+                val wasActive = uiState.value.activePalette?.id == id
+                paintRepository.deletePalette(id)
+                if (wasActive) {
+                    settingsRepository.setActivePalette(paintRepository.getPalettes().firstOrNull()?.id)
+                }
             }
         }
     }
 
-    /** Deletes [paint]; [undoDeletePaint] brings it back with the same fields. */
-    fun deletePaint(paint: Paint) {
-        viewModelScope.launch {
-            val order = uiState.value.paints.map { it.id }
-            paintRepository.deletePaint(paint.id)
-            lastDeleted = DeletedPaint(paint, order)
-        }
+    /** Deletes one paint and returns the undo token for that specific deletion. */
+    suspend fun deletePaint(id: Long): DeletedPaint? = deletions.withLock {
+        val paint = paintRepository.getPaint(id) ?: return@withLock null
+        paintRepository.deletePaint(id)
+        DeletedPaint(paint)
     }
 
-    /** Re-adds the paint removed by the last [deletePaint] at its previous position. */
-    fun undoDeletePaint() {
-        val deleted = lastDeleted ?: return
-        lastDeleted = null
-        viewModelScope.launch {
-            val paint = deleted.paint
-            val newId = paintRepository.restorePaint(paint)
-            val restored = deleted.order.map { if (it == paint.id) newId else it }
-            paintRepository.reorderPaints(paint.paletteId, restored)
+    /** Re-adds this paint at its saved sort order, unless its owning palette was deleted. */
+    suspend fun undoDeletePaint(deleted: DeletedPaint): Boolean = deletions.withLock {
+        if (deleted.consumed) return@withLock true
+        deleted.consumed = true
+        val paint = deleted.paint
+        if (paintRepository.getPalettes().none { it.id == paint.paletteId }) return@withLock false
+        try {
+            paintRepository.restorePaint(paint)
+            true
+        } catch (_: SQLiteConstraintException) {
+            false
         }
     }
 
@@ -162,8 +164,10 @@ class PaintsViewModel(
      * no active palette.
      */
     suspend fun exportActivePalette(): Pair<String, String>? {
-        val paletteId = settingsRepository.settings.first().activePaletteId ?: return null
         return withContext(transferDispatcher) {
+            val settings = settingsRepository.settings.first()
+            val paletteId = resolveActivePalette(paintRepository.getPalettes(), settings)?.id
+                ?: return@withContext null
             val data = try {
                 paletteTransfer.export(paletteId)
             } catch (_: IllegalArgumentException) {
@@ -176,28 +180,14 @@ class PaintsViewModel(
     /** Imports [text] as a new active palette and reports the outcome through [events]. */
     fun importPalette(text: String) {
         viewModelScope.launch {
-            when (val outcome = withContext(transferDispatcher) { decodeAndStore(text) }) {
-                is ImportOutcome.Success -> {
+            when (val outcome = withContext(transferDispatcher) { paletteTransfer.import(text) }) {
+                is PaletteImportResult.Success -> {
                     settingsRepository.setActivePalette(outcome.id)
                     eventChannel.send(PaintsEvent.Imported(outcome.name, outcome.paintCount))
                 }
-                is ImportOutcome.Failure -> eventChannel.send(PaintsEvent.ImportFailed(outcome.reason))
+                is PaletteImportResult.Failure -> eventChannel.send(PaintsEvent.ImportFailed(outcome.reason))
             }
         }
-    }
-
-    /** Decodes [text] and stores it as a new palette, off the main thread. */
-    private suspend fun decodeAndStore(text: String): ImportOutcome = try {
-        val data = PaletteFileCodec.decode(text)
-        val id = paletteTransfer.import(data)
-        val name = paintRepository.getPalettes().firstOrNull { it.id == id }?.name ?: data.name
-        ImportOutcome.Success(id, name, data.paints.size)
-    } catch (e: PaletteFileException) {
-        ImportOutcome.Failure(e.reason)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        ImportOutcome.Failure(PaletteFileException.Reason.INVALID)
     }
 
     companion object {

@@ -93,6 +93,9 @@ fun parseRelease(json: String): ReleaseInfo {
     }
     val tag = root.optString("tag_name").takeIf { it.isNotBlank() }
         ?: throw UpdateError.Parse("missing tag_name")
+    if (!tag.startsWith("v") || Version.parse(tag) == null) {
+        throw UpdateError.Parse("unsupported release version")
+    }
     return ReleaseInfo(
         tag = tag,
         name = root.optString("name").ifBlank { tag },

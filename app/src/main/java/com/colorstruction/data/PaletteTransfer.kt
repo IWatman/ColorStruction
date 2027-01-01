@@ -1,5 +1,13 @@
 package com.colorstruction.data
 
+import kotlinx.coroutines.CancellationException
+
+/** The outcome of decoding and storing an imported palette. */
+sealed interface PaletteImportResult {
+    data class Success(val id: Long, val name: String, val paintCount: Int) : PaletteImportResult
+    data class Failure(val reason: PaletteFileException.Reason) : PaletteImportResult
+}
+
 /**
  * Moves one palette in and out of the app as a [PaletteFileData] snapshot.
  *
@@ -26,42 +34,38 @@ class PaletteTransfer(private val repository: PaintRepository) {
         )
     }
 
-    /**
-     * Creates a new palette from [data] and returns its id.
-     *
-     * The new palette is named "Name", "Name (2)", "Name (3)"… — whichever is still free — and
-     * the paints are added in file order. Nothing else in the database is modified.
-     */
-    suspend fun import(data: PaletteFileData): Long {
-        val name = uniqueName(data.name, repository.getPalettes().map { it.name })
-        val paletteId = repository.createPalette(name, data.type)
-        data.paints.forEach { paint ->
-            repository.addPaint(
-                paletteId = paletteId,
-                name = paint.name,
-                color = paint.color,
-                tintingStrength = paint.tintingStrength,
-                note = paint.note,
-            )
+    /** Decodes [text] before writing anything; a failed write leaves no partial palette. */
+    suspend fun import(text: String): PaletteImportResult {
+        val data = try {
+            PaletteFileCodec.decode(text)
+        } catch (e: PaletteFileException) {
+            return PaletteImportResult.Failure(e.reason)
         }
-        return paletteId
-    }
-
-    /** [desired] itself, or the first free "desired (n)" variant; names are compared ignoring case. */
-    private fun uniqueName(desired: String, existing: List<String>): String {
-        val taken = existing.mapTo(mutableSetOf()) { it.trim().lowercase() }
-        val base = desired.trim().take(PaletteFileCodec.MAX_NAME_LENGTH).ifBlank { FALLBACK_NAME }
-        if (base.lowercase() !in taken) return base
-        var counter = 2
-        while (true) {
-            val candidate = "$base ($counter)"
-            if (candidate.lowercase() !in taken) return candidate
-            counter++
+        return try {
+            val palette = repository.importPalette(data)
+            PaletteImportResult.Success(palette.id, palette.name, data.paints.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            PaletteImportResult.Failure(PaletteFileException.Reason.STORAGE)
         }
     }
+}
 
-    companion object {
-        /** Name used when the imported palette has no usable name. */
-        const val FALLBACK_NAME: String = "Palette"
+/** Keeps [desired] as-is unless it collides; a numbered variant still fits the file format. */
+internal fun uniqueImportedPaletteName(desired: String, existing: List<String>): String {
+    val taken = existing.mapTo(mutableSetOf()) { it.trim().lowercase() }
+    val base = desired.trim()
+    if (base.lowercase() !in taken) return desired
+
+    var counter = 2
+    while (true) {
+        val suffix = " ($counter)"
+        val prefix = base.take(PaletteFileCodec.MAX_NAME_LENGTH - suffix.length)
+        // Taking UTF-16 units can cut a surrogate pair between its two halves.
+        val safePrefix = if (prefix.lastOrNull()?.isHighSurrogate() == true) prefix.dropLast(1) else prefix
+        val candidate = safePrefix.trimEnd() + suffix
+        if (candidate.lowercase() !in taken) return candidate
+        counter++
     }
 }
